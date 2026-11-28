@@ -128,11 +128,7 @@ async function main() {
         const tmpExtract = path.join(os.tmpdir(), `mihomo-ext-${Date.now()}`);
         fs.writeFileSync(tmpZip, buf);
         fs.mkdirSync(tmpExtract, { recursive: true });
-        execFileSync(
-          'powershell',
-          ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${tmpZip}' -DestinationPath '${tmpExtract}' -Force`],
-          { stdio: 'inherit' },
-        );
+        execFileSync('tar', ['-xf', tmpZip, '-C', tmpExtract], { stdio: 'inherit' });
         const extracted = fs
           .readdirSync(tmpExtract)
           .find((f) => f.toLowerCase().endsWith('.exe'));
