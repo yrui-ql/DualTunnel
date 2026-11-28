@@ -125,11 +125,42 @@ export const bridge = {
     if (isTauriRuntime()) return callBackend<IntranetProviderDescriptor[]>('list_intranet_providers');
     return [
       {
-        kind: 'mock',
-        displayName: 'MockIntranetProvider（内置演示）',
+        kind: 'cisco-cli',
+        displayName: 'Cisco Secure Client CLI',
         requiresCredentials: true,
         supportsGroup: true,
         extraFieldHints: [],
+        installed: false,
+        installHint: '未检测到本机 Cisco 客户端，请按需从官方/企业门户安装',
+      },
+      {
+        kind: 'wireguard',
+        displayName: 'WireGuard 内网隧道',
+        requiresCredentials: false,
+        supportsGroup: false,
+        extraFieldHints: [
+          { key: 'configPath', label: 'WireGuard 配置文件', placeholder: '/path/to/tunnel.conf' },
+        ],
+        installed: false,
+        installHint: '未检测到本机 WireGuard，请按需安装',
+      },
+      {
+        kind: 'openconnect',
+        displayName: 'OpenConnect CLI',
+        requiresCredentials: true,
+        supportsGroup: true,
+        extraFieldHints: [],
+        installed: false,
+        installHint: '未检测到本机 openconnect，请按需安装',
+      },
+      {
+        kind: 'mock',
+        displayName: 'Mock（演示测试桩）',
+        requiresCredentials: true,
+        supportsGroup: true,
+        extraFieldHints: [],
+        installed: true,
+        installHint: '',
       },
     ];
   },

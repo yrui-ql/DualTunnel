@@ -125,6 +125,16 @@ pub struct IntranetProviderDescriptor {
     pub requires_credentials: bool,
     pub supports_group: bool,
     pub extra_field_hints: Vec<ExtraFieldHint>,
+    /// True if the required host CLI/client is detected on this machine (lazy check, never bundled).
+    #[serde(default = "default_true")]
+    pub installed: bool,
+    /// Short user-facing hint when the required host client is not installed yet.
+    #[serde(default)]
+    pub install_hint: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Pluggable Intranet Provider contract.

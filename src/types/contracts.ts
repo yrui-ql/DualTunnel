@@ -114,6 +114,8 @@ export interface IntranetProviderDescriptor {
   requiresCredentials: boolean;
   supportsGroup: boolean;
   extraFieldHints: Array<{ key: string; label: string; placeholder: string }>;
+  installed: boolean;
+  installHint: string;
 }
 
 export type SecretStatus =

@@ -5,6 +5,7 @@ import {
   createFreshConfig,
   InternetSnapshot,
   IntranetProfile,
+  IntranetProviderDescriptor,
   LeakGuardMode,
   NetworkEnv,
   PasswordRetention,
@@ -57,6 +58,7 @@ export function App() {
   });
   const [tunnelState, setTunnelState] = useState<TunnelState>({ kind: 'disconnected' });
   const [env, setEnv] = useState<NetworkEnv>({ kind: 'unknown' });
+  const [providers, setProviders] = useState<IntranetProviderDescriptor[]>([]);
   const [dataDir, setDataDir] = useState<string>('');
   const [autostart, setAutostart] = useState<boolean>(false);
   const [activeTip, setActiveTip] = useState<string | null>(null);
@@ -91,22 +93,25 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const [cfg, snap, sensed, dir] = await Promise.all([
+      const [cfg, snap, sensed, dir, provs] = await Promise.all([
         bridge.getConfig(),
         bridge.getInternetSnapshot(),
         bridge.probeNetworkEnv(),
         bridge.getDataDir(),
+        bridge.listIntranetProviders(),
       ]);
       setConfig(cfg);
       setSnapshot(snap);
       setEnv(sensed);
       setDataDir(dir);
+      setProviders(provs);
     })();
   }, []);
 
   const activeProfile: IntranetProfile | undefined = config.intranetProfiles.find(
     (p) => p.id === config.activeIntranetProfileId,
   );
+  const activeDescriptor = providers.find((p) => p.kind === activeProfile?.providerKind);
 
   const toggleTip = (id: string) => setActiveTip((curr) => (curr === id ? null : id));
 
@@ -461,6 +466,32 @@ export function App() {
 
                 {activeProfile && (
                   <>
+                    <div className="dt-field">
+                      <label className="dt-label">协议类型</label>
+                      <select
+                        className="dt-select"
+                        value={activeProfile.providerKind}
+                        onChange={(e) =>
+                          setConfig({
+                            ...config,
+                            intranetProfiles: config.intranetProfiles.map((p) =>
+                              p.id === activeProfile.id ? { ...p, providerKind: e.target.value } : p,
+                            ),
+                          })
+                        }
+                      >
+                        {providers.map((prov) => (
+                          <option key={prov.kind} value={prov.kind}>
+                            {prov.displayName}{prov.installed ? '' : '（未安装客户端）'}
+                          </option>
+                        ))}
+                      </select>
+                      {activeDescriptor && !activeDescriptor.installed && activeDescriptor.installHint && (
+                        <div style={{ fontSize: 10.5, color: 'var(--lat-medium)' }}>
+                          {activeDescriptor.installHint}
+                        </div>
+                      )}
+                    </div>
                     <div className="dt-field">
                       <label className="dt-label">名称</label>
                       <input

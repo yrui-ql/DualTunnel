@@ -44,14 +44,32 @@ flowchart LR
 
 ---
 
-## 零侵入接入私有内网 Provider
+## 开放接入自定义内网协议（两种方式）
 
-`src-tauri/src/extensions/` 下除 `mod.rs` 外均被 `.gitignore` 自动屏蔽，私人企业实现（如 Cisco CLI / WireGuard）不会进入公开仓库：
+### 方式 A：零编译动态 JSON 插件（推荐，普通用户/运维直接可用）
+在本机配置目录（应用「设置 → 通用与备份 → 打开目录」）下新建 `providers/` 文件夹，放入任意 `*.json` 插件清单，重启 DualTunnel 即可自动出现在协议下拉框中，无需修改源码或重新编译：
+
+```json
+{
+  "kind": "custom-tailscale",
+  "displayName": "Tailscale CLI",
+  "requiresCredentials": false,
+  "connectCmd": "tailscale",
+  "connectArgs": ["up"],
+  "disconnectCmd": "tailscale",
+  "disconnectArgs": ["down"],
+  "installHint": "请按需从 tailscale.com 安装客户端"
+}
+```
+> 连接时会自动注入环境变量 `DUALTUNNEL_SERVER`、`DUALTUNNEL_GROUP`、`DUALTUNNEL_USER`、`DUALTUNNEL_SECRET`；退出码 `401` 将触发防锁号保护。
+
+### 方式 B：Rust Trait 源码级扩展（适合深度集成）
+`src-tauri/src/extensions/` 下除 `mod.rs` 外均被 `.gitignore` 自动屏蔽，私人企业实现不会进入公开仓库：
 
 1. 在 `src-tauri/src/extensions/` 新增 `<provider>.rs`，实现 `crate::core::contracts::IntranetProvider`。
 2. 在 `src-tauri/src/extensions/mod.rs` 注册一行：
    ```rust
-   registry.register_intranet(Arc::new(cisco_cli::CiscoCliProvider::new()));
+   registry.register_intranet(Arc::new(my_vpn::MyVpnProvider::new()));
    ```
 3. 运行 `pnpm tauri build` 即可打包，无需修改核心或前端代码。
 

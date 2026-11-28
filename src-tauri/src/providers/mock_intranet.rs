@@ -31,10 +31,12 @@ impl IntranetProvider for MockIntranetProvider {
     fn descriptor(&self) -> IntranetProviderDescriptor {
         IntranetProviderDescriptor {
             kind: "mock".to_string(),
-            display_name: "MockIntranetProvider（内置演示）".to_string(),
+            display_name: "Mock（演示测试桩）".to_string(),
             requires_credentials: true,
             supports_group: true,
             extra_field_hints: vec![],
+            installed: true,
+            install_hint: String::new(),
         }
     }
 
