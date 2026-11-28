@@ -974,7 +974,7 @@ dependencies = [
 
 [[package]]
 name = "dualtunnel"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "aes-gcm",
  "chrono",

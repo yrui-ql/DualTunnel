@@ -150,8 +150,9 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
           setPinned(next);
         }}
         onMinimize={() => void bridge.minimizeWindow()}
+        onHideToTray={() => void bridge.hideWindow()}
         onClose={() => void bridge.hideWindow()}
-        closeTooltip="隐藏到系统托盘（Esc）"
+        closeTooltip="关闭面板（收起到系统托盘，保持代理运行）"
       />
 
       {/* Popover Header: Env Pill + [总览 | 节点] */}
@@ -313,7 +314,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
                 <div className="tile-text">
                   <div className="tile-title">系统代理</div>
                   <div className="tile-sub">
-                    {snapshot.systemProxyEnabled ? `已开启 · :${snapshot.mixedPort}` : '已关闭 · 点击开启'}
+                    {snapshot.systemProxyEnabled ? `已开启 · :${snapshot.mixedPort}` : '未开启'}
                   </div>
                 </div>
               </button>
@@ -329,7 +330,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
                 </div>
                 <div className="tile-text">
                   <div className="tile-title">TUN 模式</div>
-                  <div className="tile-sub">{snapshot.tunEnabled ? '已开启 · 虚拟网卡' : '已关闭 · 按需开启'}</div>
+                  <div className="tile-sub">{snapshot.tunEnabled ? '已开启' : '按需开启'}</div>
                 </div>
               </button>
             </div>
@@ -427,10 +428,20 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
       <div className="pop-footer" data-tauri-drag-region>
         <div className="footer-actions">
           <button className="foot-btn" onClick={() => void bridge.openSettingsWindow()}>
-            ⚙ 设置
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span>设置</span>
           </button>
           <button className="foot-btn" onClick={() => void bridge.openLogsWindow()}>
-            📄 日志
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+            <span>日志</span>
           </button>
           <button
             className={`foot-btn ${autostart ? 'active-launch' : ''}`}
@@ -441,7 +452,11 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
               showToast(next ? '已开启开机自启' : '已关闭开机自启');
             }}
           >
-            ⏻ 自启
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+              <line x1="12" y1="2" x2="12" y2="12" />
+            </svg>
+            <span>自启</span>
           </button>
         </div>
         <div className="footer-actions">

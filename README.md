@@ -12,6 +12,14 @@
 [![Crafted](https://img.shields.io/badge/Crafted-by%20AI-735cf0?style=flat-square)](#声明)
 [![License](https://img.shields.io/badge/License-MIT-6e7681?style=flat-square)](#license)
 
+<br />
+
+<p align="center">
+  <img src="docs/assets/overview.png" width="340" alt="DualTunnel 控制中心总览" />
+  &nbsp;&nbsp;
+  <img src="docs/assets/settings.png" width="420" alt="DualTunnel 设置窗口" />
+</p>
+
 </div>
 
 ---

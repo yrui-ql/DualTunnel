@@ -351,8 +351,9 @@ fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html?window=settings".into()),
     )
     .title("DualTunnel 设置")
-    .inner_size(480.0, 620.0)
-    .resizable(false)
+    .inner_size(540.0, 660.0)
+    .min_inner_size(480.0, 560.0)
+    .resizable(true)
     .decorations(false)
     .transparent(true)
     .center()
@@ -374,7 +375,8 @@ fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html?window=logs".into()),
     )
     .title("DualTunnel 运行日志")
-    .inner_size(700.0, 420.0)
+    .inner_size(740.0, 460.0)
+    .min_inner_size(560.0, 360.0)
     .resizable(true)
     .decorations(false)
     .transparent(true)
