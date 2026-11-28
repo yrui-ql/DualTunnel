@@ -9,6 +9,7 @@ import {
   NetworkEnv,
   PasswordRetention,
   ProxyMode,
+  RuntimeLogEntry,
   SecretStatus,
   TunnelState,
 } from '../types/contracts';
@@ -52,6 +53,18 @@ let fallbackSnapshot: InternetSnapshot = {
   ],
 };
 const fallbackSecrets = new Map<string, { value: string; retention: PasswordRetention }>();
+let fallbackAutostart = false;
+let fallbackLogs: RuntimeLogEntry[] = [
+  { time: '12:00:00', tag: 'proxy', msg: 'DualTunnel 已启动（演示环境）' },
+];
+
+function pushFallbackLog(tag: RuntimeLogEntry['tag'], msg: string) {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  fallbackLogs = [...fallbackLogs.slice(-499), { time: `${hh}:${mm}:${ss}`, tag, msg }];
+}
 
 export const bridge = {
   async getConfig(): Promise<AppConfig> {
@@ -85,6 +98,22 @@ export const bridge = {
       null,
       2,
     );
+  },
+
+  async exportConfigToFile(includeSubscriptionUrl: boolean): Promise<string> {
+    if (isTauriRuntime()) {
+      return callBackend<string>('export_config_to_file', { includeSubscriptionUrl });
+    }
+    const json = await this.exportConfigJson(includeSubscriptionUrl);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'dualtunnel-config.json';
+    a.click();
+    URL.revokeObjectURL(url);
+    pushFallbackLog('proxy', '已导出整机配置文件（不含密码）');
+    return 'dualtunnel-config.json';
   },
 
   async importConfigJson(
@@ -197,6 +226,11 @@ export const bridge = {
     };
   },
 
+  async getIntranetState(): Promise<TunnelState> {
+    if (isTauriRuntime()) return callBackend<TunnelState>('get_intranet_state');
+    return { kind: 'disconnected' };
+  },
+
   async connectIntranet(profileId: string): Promise<TunnelState> {
     if (isTauriRuntime()) return callBackend<TunnelState>('connect_intranet', { profileId });
     const sec = fallbackSecrets.get(profileId)?.value;
@@ -270,6 +304,16 @@ export const bridge = {
       return;
     }
     fallbackSnapshot.systemProxyEnabled = enabled;
+    pushFallbackLog('proxy', enabled ? `系统代理已开启 (:${fallbackSnapshot.mixedPort})` : '系统代理已关闭');
+  },
+
+  async setTunMode(enabled: boolean): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('set_tun_mode', { enabled });
+      return;
+    }
+    fallbackSnapshot.tunEnabled = enabled;
+    pushFallbackLog('proxy', enabled ? 'TUN 模式已开启' : 'TUN 模式已关闭');
   },
 
   async resetSystemProxy(): Promise<void> {
@@ -278,6 +322,20 @@ export const bridge = {
       return;
     }
     fallbackSnapshot.systemProxyEnabled = false;
+    pushFallbackLog('proxy', '已手动重置系统代理');
+  },
+
+  async getRuntimeLogs(): Promise<RuntimeLogEntry[]> {
+    if (isTauriRuntime()) return callBackend<RuntimeLogEntry[]>('get_runtime_logs');
+    return [...fallbackLogs];
+  },
+
+  async clearRuntimeLogs(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('clear_runtime_logs');
+      return;
+    }
+    fallbackLogs = [];
   },
 
   async sanitizeLogsForExport(lines: string[]): Promise<string[]> {
@@ -323,22 +381,29 @@ export const bridge = {
     }
   },
 
+  async getLoginAutostart(): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return callBackend<boolean>('get_login_autostart');
+    }
+    return fallbackAutostart;
+  },
+
   async setLoginAutostart(enabled: boolean): Promise<void> {
     if (isTauriRuntime()) {
       await callBackend<void>('set_login_autostart', { enabled });
+      return;
     }
+    fallbackAutostart = enabled;
   },
 
   async minimizeWindow(): Promise<void> {
     if (!isTauriRuntime()) return;
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().minimize();
+    await callBackend<void>('minimize_window');
   },
 
   async hideWindow(): Promise<void> {
     if (!isTauriRuntime()) return;
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().hide();
+    await callBackend<void>('hide_window');
   },
 
   async setAlwaysOnTop(flag: boolean): Promise<void> {
@@ -367,8 +432,7 @@ export const bridge = {
 
   async closeCurrentWindow(): Promise<void> {
     if (!isTauriRuntime()) return;
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    await getCurrentWindow().close();
+    await callBackend<void>('close_window');
   },
 };
 

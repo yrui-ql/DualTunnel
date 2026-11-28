@@ -4,6 +4,7 @@ pub mod config_store;
 pub mod contracts;
 pub mod leak_guard;
 pub mod log_sanitizer;
+pub mod log_store;
 pub mod network_sense;
 pub mod orchestrator;
 pub mod secret_store;

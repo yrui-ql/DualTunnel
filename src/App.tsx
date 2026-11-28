@@ -57,14 +57,18 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
   };
 
   const refreshAll = async () => {
-    const [cfg, snap, sensed] = await Promise.all([
+    const [cfg, snap, sensed, intraState, autoOn] = await Promise.all([
       bridge.getConfig(),
       bridge.getInternetSnapshot(),
       bridge.probeNetworkEnv(),
+      bridge.getIntranetState(),
+      bridge.getLoginAutostart(),
     ]);
     setConfig(cfg);
     setSnapshot(snap);
     setEnv(sensed);
+    setTunnelState(intraState);
+    setAutostart(autoOn);
   };
 
   useEffect(() => {
@@ -125,9 +129,24 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
 
   const handleToggleSysProxy = async () => {
     const next = !snapshot.systemProxyEnabled;
-    await bridge.setSystemProxy(next);
-    setSnapshot((s) => ({ ...s, systemProxyEnabled: next }));
-    showToast(next ? `系统代理已开启 (:${snapshot.mixedPort})` : '系统代理已关闭');
+    try {
+      await bridge.setSystemProxy(next);
+      setSnapshot((s) => ({ ...s, systemProxyEnabled: next }));
+      showToast(next ? `系统代理已开启 (:${snapshot.mixedPort})` : '系统代理已关闭');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleToggleTun = async () => {
+    const next = !snapshot.tunEnabled;
+    try {
+      await bridge.setTunMode(next);
+      setSnapshot((s) => ({ ...s, tunEnabled: next }));
+      showToast(next ? 'TUN 模式已开启' : 'TUN 模式已关闭');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
@@ -318,7 +337,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
 
               <button
                 className={`control-tile ${snapshot.tunEnabled ? 'active-tun' : ''}`}
-                onClick={() => showToast('TUN 模式按需提权开启，日常推荐系统代理')}
+                onClick={() => void handleToggleTun()}
               >
                 <div className="tile-icon">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
@@ -421,8 +440,8 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
         </div>
       )}
 
-      {/* Popover Footer matching prototype.html */}
-      <div className="pop-footer" data-tauri-drag-region>
+      {/* Popover Footer */}
+      <div className="pop-footer">
         <div className="footer-actions">
           <button className="foot-btn" onClick={() => void bridge.openSettingsWindow()}>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

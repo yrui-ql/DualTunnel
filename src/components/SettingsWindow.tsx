@@ -86,14 +86,16 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
 
   useEffect(() => {
     void (async () => {
-      const [cfg, provs, dir] = await Promise.all([
+      const [cfg, provs, dir, autoOn] = await Promise.all([
         bridge.getConfig(),
         bridge.listIntranetProviders(),
         bridge.getDataDir(),
+        bridge.getLoginAutostart(),
       ]);
       setConfig(cfg);
       setProviders(provs);
       setDataDir(dir);
+      setAutostart(autoOn);
     })();
   }, []);
 
@@ -733,15 +735,12 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                   <button
                     className="btn-secondary"
                     onClick={async () => {
-                      const json = await bridge.exportConfigJson(includeSubOnExport);
-                      const blob = new Blob([json], { type: 'application/json' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = 'dualtunnel-config.json';
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      showToast('已导出整机配置（永不含密码）');
+                      try {
+                        const outPath = await bridge.exportConfigToFile(includeSubOnExport);
+                        showToast(`已导出至：${outPath}`);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : String(err));
+                      }
                     }}
                   >
                     导出 JSON

@@ -305,10 +305,46 @@ impl InternetProvider for MihomoInternetProvider {
     }
 
     fn set_tun(&self, enabled: bool) -> Result<(), String> {
-        if let Ok(mut snap) = self.snapshot.write() {
-            if enabled && !snap.tun_helper_installed {
-                return Err("TUN 提权服务尚未安装".to_string());
+        let Some((base, secret)) = self.base_url_and_secret() else {
+            return Err("外网内核尚未运行，请先在「设置 → 外网」导入订阅".to_string());
+        };
+        let auth = format!("Bearer {secret}");
+        ureq::patch(&format!("{base}/configs"))
+            .set("Authorization", &auth)
+            .timeout(Duration::from_secs(4))
+            .send_json(serde_json::json!({
+                "tun": {
+                    "enable": enabled,
+                    "stack": "system",
+                    "auto-route": true,
+                    "auto-detect-interface": true,
+                    "dns-hijack": ["any:53"]
+                }
+            }))
+            .map_err(|e| format!("切换 TUN 失败（可能需要管理员权限）: {e}"))?;
+
+        if enabled {
+            // Verify controller actually enabled TUN (requires elevated privileges on macOS/Windows)
+            std::thread::sleep(Duration::from_millis(250));
+            if let Ok(resp) = ureq::get(&format!("{base}/configs"))
+                .set("Authorization", &auth)
+                .timeout(Duration::from_secs(3))
+                .call()
+            {
+                if let Ok(cfg_json) = resp.into_json::<JsonValue>() {
+                    let actual = cfg_json
+                        .get("tun")
+                        .and_then(|t| t.get("enable"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    if !actual {
+                        return Err("开启 TUN 需要以管理员/root 权限运行（日常使用开启「系统代理」即可）".to_string());
+                    }
+                }
             }
+        }
+
+        if let Ok(mut snap) = self.snapshot.write() {
             snap.tun_enabled = enabled;
         }
         Ok(())

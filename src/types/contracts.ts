@@ -128,6 +128,14 @@ export type SecretStatus =
       daysLeft: number | null;
     };
 
+export type LogCategory = 'intranet' | 'proxy' | 'sense';
+
+export interface RuntimeLogEntry {
+  time: string;
+  tag: LogCategory;
+  msg: string;
+}
+
 export const CONFIG_SCHEMA_VERSION = 1;
 
 export function createFreshConfig(): AppConfig {

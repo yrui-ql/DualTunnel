@@ -2,7 +2,7 @@ pub mod core;
 pub mod extensions;
 pub mod providers;
 
-use crate::core::autostart::set_autostart;
+use crate::core::autostart::{is_autostart_enabled, set_autostart};
 use crate::core::config_store::{AppConfig, ConfigStore, ImportStrategy};
 use crate::core::contracts::{
     CoexistenceHints, InternetProvider, InternetSnapshot, IntranetProviderDescriptor, NetworkEnv,
@@ -12,6 +12,7 @@ use crate::core::leak_guard::{
     evaluate_exit_country, should_auto_restore_system_proxy, ExitCheckDecision,
 };
 use crate::core::log_sanitizer::sanitize_line;
+use crate::core::log_store::{LogCategory, LogStore, RuntimeLogEntry};
 use crate::core::network_sense::sense_network;
 use crate::core::orchestrator::CoexistenceOrchestrator;
 use crate::core::secret_store::{SecretStatus, SecretStore};
@@ -37,6 +38,7 @@ pub struct AppState {
     pub mihomo: Arc<MihomoInternetProvider>,
     pub registry: Arc<crate::core::contracts::ProviderRegistry>,
     pub orchestrator: CoexistenceOrchestrator,
+    pub logs: Arc<LogStore>,
     pub config: RwLock<AppConfig>,
 }
 
@@ -47,17 +49,67 @@ fn resolve_app_data_dir() -> PathBuf {
     std::env::temp_dir().join("DualTunnel")
 }
 
-#[tauri::command]
-fn get_config(state: State<'_, AppState>) -> AppConfig {
-    state.config.read().map(|g| g.clone()).unwrap_or_else(|_| AppConfig::fresh())
+fn resolve_downloads_dir(fallback: &PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let dl = PathBuf::from(profile).join("Downloads");
+        if dl.exists() {
+            return dl;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(home) = std::env::var("HOME") {
+        let dl = PathBuf::from(home).join("Downloads");
+        if dl.exists() {
+            return dl;
+        }
+    }
+    fallback.clone()
 }
 
 #[tauri::command]
-fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<(), String> {
+fn get_config(state: State<'_, AppState>) -> AppConfig {
+    state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh())
+}
+
+#[tauri::command]
+async fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<(), String> {
+    let prev = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+
     state.config_store.save(&config)?;
     if let Ok(mut guard) = state.config.write() {
-        *guard = config;
+        *guard = config.clone();
     }
+
+    let port_changed = prev.internet.mixed_port != config.internet.mixed_port;
+    let guard_changed = prev.internet.leak_guard != config.internet.leak_guard;
+    if port_changed || guard_changed {
+        state.mihomo.set_mixed_port(config.internet.mixed_port);
+        let sub_path = state.data_dir.join("mihomo").join("subscription.yaml");
+        if sub_path.exists() {
+            let _ = state.mihomo.start_with_guard(
+                &sub_path.to_string_lossy(),
+                &CoexistenceHints::default(),
+                &config.internet.leak_guard,
+            );
+            let _ = state.mihomo.set_mode(config.internet.proxy_mode);
+            if state.mihomo.snapshot().system_proxy_enabled || config.internet.system_proxy_enabled {
+                let _ = state.mihomo.set_system_proxy(true);
+            }
+        }
+    }
+
+    state
+        .logs
+        .push(LogCategory::Proxy, format!("设置已保存（混合端口 :{}）", config.internet.mixed_port));
     Ok(())
 }
 
@@ -71,7 +123,29 @@ fn export_config_json(
 }
 
 #[tauri::command]
-fn import_config_json(
+async fn export_config_to_file(
+    state: State<'_, AppState>,
+    include_subscription_url: bool,
+) -> Result<String, String> {
+    let cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    let json = ConfigStore::export_json(&cfg, include_subscription_url)?;
+    let dir = resolve_downloads_dir(&state.data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let out_path = dir.join("dualtunnel-config.json");
+    std::fs::write(&out_path, json).map_err(|e| format!("导出配置文件失败: {e}"))?;
+    let path_str = out_path.to_string_lossy().to_string();
+    state
+        .logs
+        .push(LogCategory::Proxy, "已导出整机配置文件（不含密码）");
+    Ok(path_str)
+}
+
+#[tauri::command]
+async fn import_config_json(
     state: State<'_, AppState>,
     raw_json: String,
     strategy: ImportStrategy,
@@ -86,6 +160,10 @@ fn import_config_json(
     if let Ok(mut guard) = state.config.write() {
         *guard = next.clone();
     }
+    state.logs.push(
+        LogCategory::Proxy,
+        format!("已导入配置文件（新增 {added} 项内网配置）"),
+    );
     Ok((next, added))
 }
 
@@ -105,12 +183,19 @@ fn save_profile_secret(
         .secret_store
         .save(&profile_id, &secret, retention, Utc::now())?;
     state.orchestrator.unlock_auth_circuit_breaker();
+    state
+        .logs
+        .push(LogCategory::Intranet, "内网凭据已本地加密更新");
     Ok(())
 }
 
 #[tauri::command]
 fn clear_profile_secret(state: State<'_, AppState>, profile_id: String) -> Result<(), String> {
-    state.secret_store.clear(&profile_id)
+    state.secret_store.clear(&profile_id)?;
+    state
+        .logs
+        .push(LogCategory::Intranet, "已清除本地保存的内网密码");
+    Ok(())
 }
 
 #[tauri::command]
@@ -119,22 +204,28 @@ fn get_secret_status(state: State<'_, AppState>, profile_id: String) -> SecretSt
 }
 
 #[tauri::command]
-fn connect_intranet(state: State<'_, AppState>, profile_id: String) -> Result<TunnelState, String> {
+async fn get_intranet_state(state: State<'_, AppState>) -> Result<TunnelState, String> {
     let cfg = state
         .config
         .read()
         .map(|g| g.clone())
-        .map_err(|_| "lock poisoned".to_string())?;
-    let profile = cfg
-        .intranet_profiles
-        .iter()
-        .find(|p| p.id == profile_id)
-        .ok_or_else(|| "profile not found".to_string())?;
-    Ok(state.orchestrator.connect_profile(profile, true))
+        .unwrap_or_else(|_| AppConfig::fresh());
+    if let Some(active_id) = cfg.active_intranet_profile_id.as_deref() {
+        if let Some(profile) = cfg.intranet_profiles.iter().find(|p| p.id == active_id) {
+            let cached = state.orchestrator.current_state();
+            if matches!(cached, TunnelState::Failed { .. }) {
+                return Ok(cached);
+            }
+            if let Some(prov) = state.registry.get_intranet(&profile.provider_kind) {
+                return Ok(prov.query_state());
+            }
+        }
+    }
+    Ok(state.orchestrator.current_state())
 }
 
 #[tauri::command]
-fn disconnect_intranet(
+async fn connect_intranet(
     state: State<'_, AppState>,
     profile_id: String,
 ) -> Result<TunnelState, String> {
@@ -147,71 +238,211 @@ fn disconnect_intranet(
         .intranet_profiles
         .iter()
         .find(|p| p.id == profile_id)
-        .ok_or_else(|| "profile not found".to_string())?;
-    Ok(state.orchestrator.disconnect_profile(profile))
+        .ok_or_else(|| "未找到该内网配置".to_string())?;
+
+    state.logs.push(
+        LogCategory::Intranet,
+        format!("正在连接内网：{} ({})", profile.name, profile.provider_kind),
+    );
+    let next = state.orchestrator.connect_profile(profile, true);
+    match &next {
+        TunnelState::Connected { .. } => {
+            state
+                .logs
+                .push(LogCategory::Intranet, format!("内网已连接：{}", profile.name));
+        }
+        TunnelState::Failed { reason, .. } => {
+            state.logs.push(
+                LogCategory::Intranet,
+                format!("内网连接失败（{}）：{reason}", profile.name),
+            );
+        }
+        _ => {}
+    }
+    Ok(next)
 }
 
 #[tauri::command]
-fn probe_network_env(state: State<'_, AppState>) -> NetworkEnv {
+async fn disconnect_intranet(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<TunnelState, String> {
+    let cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .map_err(|_| "lock poisoned".to_string())?;
+    let profile = cfg
+        .intranet_profiles
+        .iter()
+        .find(|p| p.id == profile_id)
+        .ok_or_else(|| "未找到该内网配置".to_string())?;
+    let next = state.orchestrator.disconnect_profile(profile);
+    state
+        .logs
+        .push(LogCategory::Intranet, format!("内网已断开：{}", profile.name));
+    Ok(next)
+}
+
+#[tauri::command]
+async fn probe_network_env(state: State<'_, AppState>) -> Result<NetworkEnv, String> {
     let cfg = state
         .config
         .read()
         .map(|g| g.clone())
         .unwrap_or_else(|_| AppConfig::fresh());
-    let active = cfg.active_intranet_profile_id.as_deref().and_then(|id| {
-        cfg.intranet_profiles.iter().find(|p| p.id == id)
-    });
-    match active {
+    let active = cfg
+        .active_intranet_profile_id
+        .as_deref()
+        .and_then(|id| cfg.intranet_profiles.iter().find(|p| p.id == id));
+    let sensed = match active {
         Some(p) => sense_network(p, None, state.orchestrator.current_state().is_connected()),
         None => NetworkEnv::Unknown,
+    };
+    let summary = match &sensed {
+        NetworkEnv::Intranet { reason, .. } => format!("网络检测：已在内网（{reason}）"),
+        NetworkEnv::External => "网络检测：当前为外网环境".to_string(),
+        NetworkEnv::Offline => "网络检测：当前离线".to_string(),
+        NetworkEnv::Unknown => "网络检测：就绪（未配置内网探测项）".to_string(),
+    };
+    // Avoid spamming duplicate sense logs on focus unless empty or manual
+    let existing = state.logs.list();
+    if existing.last().map(|l| l.msg.as_str()) != Some(summary.as_str()) {
+        state.logs.push(LogCategory::Sense, summary);
     }
+    Ok(sensed)
 }
 
 #[tauri::command]
-fn get_internet_snapshot(state: State<'_, AppState>) -> InternetSnapshot {
+async fn get_internet_snapshot(state: State<'_, AppState>) -> Result<InternetSnapshot, String> {
     let _ = state.mihomo.refresh_from_controller();
-    state.mihomo.snapshot()
+    Ok(state.mihomo.snapshot())
 }
 
 #[tauri::command]
-fn select_proxy_node(
+async fn select_proxy_node(
     state: State<'_, AppState>,
     group: String,
     node: String,
 ) -> Result<InternetSnapshot, String> {
     state.mihomo.select_node(&group, &node)?;
+    state
+        .logs
+        .push(LogCategory::Proxy, format!("外网切换节点：{group} → {node}"));
     Ok(state.mihomo.snapshot())
 }
 
 #[tauri::command]
-fn test_proxy_group_delays(
+async fn test_proxy_group_delays(
     state: State<'_, AppState>,
     group: String,
 ) -> Result<InternetSnapshot, String> {
-    state.mihomo.test_group_delays(&group)
+    state
+        .logs
+        .push(LogCategory::Proxy, format!("正在测速分组：{group}…"));
+    let snap = state.mihomo.test_group_delays(&group)?;
+    state
+        .logs
+        .push(LogCategory::Proxy, format!("分组测速完成：{group}"));
+    Ok(snap)
 }
 
 #[tauri::command]
-fn set_proxy_mode(state: State<'_, AppState>, mode: ProxyMode) -> Result<(), String> {
+async fn set_proxy_mode(state: State<'_, AppState>, mode: ProxyMode) -> Result<(), String> {
     state
         .registry
         .get_internet("mihomo")
-        .ok_or_else(|| "mihomo provider missing".to_string())?
-        .set_mode(mode)
+        .ok_or_else(|| "外网内核未注册".to_string())?
+        .set_mode(mode)?;
+
+    if let Ok(mut guard) = state.config.write() {
+        guard.internet.proxy_mode = mode;
+        let _ = state.config_store.save(&guard);
+    }
+    let label = match mode {
+        ProxyMode::Rule => "规则",
+        ProxyMode::Global => "全局",
+        ProxyMode::Direct => "直连",
+    };
+    state
+        .logs
+        .push(LogCategory::Proxy, format!("外网分流模式切换为：{label}"));
+    Ok(())
 }
 
 #[tauri::command]
-fn set_system_proxy(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+async fn set_system_proxy(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     state
         .registry
         .get_internet("mihomo")
-        .ok_or_else(|| "mihomo provider missing".to_string())?
-        .set_system_proxy(enabled)
+        .ok_or_else(|| "外网内核未注册".to_string())?
+        .set_system_proxy(enabled)?;
+
+    let port = state.mihomo.snapshot().mixed_port;
+    if let Ok(mut guard) = state.config.write() {
+        guard.internet.system_proxy_enabled = enabled;
+        let _ = state.config_store.save(&guard);
+    }
+    state.logs.push(
+        LogCategory::Proxy,
+        if enabled {
+            format!("系统代理已开启 (127.0.0.1:{port})")
+        } else {
+            "系统代理已关闭".to_string()
+        },
+    );
+    Ok(())
 }
 
 #[tauri::command]
-fn reset_system_proxy(state: State<'_, AppState>) -> Result<(), String> {
-    state.system_proxy.disable()
+async fn set_tun_mode(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let res = state
+        .registry
+        .get_internet("mihomo")
+        .ok_or_else(|| "外网内核未注册".to_string())?
+        .set_tun(enabled);
+
+    match &res {
+        Ok(()) => {
+            if let Ok(mut guard) = state.config.write() {
+                guard.internet.tun_enabled = enabled;
+                let _ = state.config_store.save(&guard);
+            }
+            state.logs.push(
+                LogCategory::Proxy,
+                if enabled { "TUN 模式已开启" } else { "TUN 模式已关闭" },
+            );
+        }
+        Err(err) => {
+            state
+                .logs
+                .push(LogCategory::Proxy, format!("TUN 模式未开启：{err}"));
+        }
+    }
+    res
+}
+
+#[tauri::command]
+async fn reset_system_proxy(state: State<'_, AppState>) -> Result<(), String> {
+    state.system_proxy.disable()?;
+    if let Ok(mut guard) = state.config.write() {
+        guard.internet.system_proxy_enabled = false;
+        let _ = state.config_store.save(&guard);
+    }
+    state
+        .logs
+        .push(LogCategory::Proxy, "已手动重置系统代理");
+    Ok(())
+}
+
+#[tauri::command]
+fn get_runtime_logs(state: State<'_, AppState>) -> Vec<RuntimeLogEntry> {
+    state.logs.list()
+}
+
+#[tauri::command]
+fn clear_runtime_logs(state: State<'_, AppState>) {
+    state.logs.clear();
 }
 
 #[tauri::command]
@@ -230,7 +461,7 @@ fn evaluate_exit_ip_country(state: State<'_, AppState>, country_code: String) ->
 }
 
 #[tauri::command]
-fn update_subscription_yaml(
+async fn update_subscription_yaml(
     state: State<'_, AppState>,
     raw_yaml: String,
 ) -> Result<(usize, InternetSnapshot), String> {
@@ -243,16 +474,24 @@ fn update_subscription_yaml(
         .unwrap_or_else(|_| AppConfig::fresh());
     state.mihomo.set_mixed_port(cfg.internet.mixed_port);
     let sub_path = mihomo_dir.join("subscription.yaml");
-    let _ = state.mihomo.start_with_guard(
+    if let Err(err) = state.mihomo.start_with_guard(
         &sub_path.to_string_lossy(),
         &CoexistenceHints::default(),
         &cfg.internet.leak_guard,
-    );
+    ) {
+        state
+            .logs
+            .push(LogCategory::Proxy, format!("导入 YAML 后启动内核失败：{err}"));
+    } else {
+        state
+            .logs
+            .push(LogCategory::Proxy, format!("已导入本地 YAML 配置（共 {count} 个节点）"));
+    }
     Ok((count, state.mihomo.snapshot()))
 }
 
 #[tauri::command]
-fn pull_subscription_url(
+async fn pull_subscription_url(
     state: State<'_, AppState>,
     url: String,
 ) -> Result<(usize, InternetSnapshot), String> {
@@ -260,11 +499,19 @@ fn pull_subscription_url(
     if trimmed.is_empty() {
         return Err("订阅地址不能为空".to_string());
     }
+    state
+        .logs
+        .push(LogCategory::Proxy, "正在拉取远程外网订阅…");
+
     let resp = ureq::get(trimmed)
         .set("User-Agent", "clash-verge/v1.7.7 mihomo/1.19")
         .timeout(std::time::Duration::from_secs(15))
         .call()
-        .map_err(|e| format!("拉取订阅失败: {e}"))?;
+        .map_err(|e| {
+            let msg = format!("拉取订阅失败: {e}");
+            state.logs.push(LogCategory::Proxy, &msg);
+            msg
+        })?;
     let body = resp
         .into_string()
         .map_err(|e| format!("读取订阅响应失败: {e}"))?;
@@ -272,7 +519,6 @@ fn pull_subscription_url(
     let mihomo_dir = state.data_dir.join("mihomo");
     let count = atomic_update_subscription(&mihomo_dir, &body)?;
 
-    // Persist subscription URL locally (never in repository)
     let mut cfg = state
         .config
         .read()
@@ -291,18 +537,34 @@ fn pull_subscription_url(
         &CoexistenceHints::default(),
         &cfg.internet.leak_guard,
     );
+    state
+        .logs
+        .push(LogCategory::Proxy, format!("远程订阅更新成功（共 {count} 个节点）"));
     Ok((count, state.mihomo.snapshot()))
 }
 
 #[tauri::command]
 fn rollback_subscription_yaml(state: State<'_, AppState>) -> Result<String, String> {
     let path = rollback_subscription(&state.data_dir.join("mihomo"))?;
+    state
+        .logs
+        .push(LogCategory::Proxy, "已回滚至上一版可用订阅");
     Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-fn set_login_autostart(enabled: bool) -> Result<(), String> {
-    set_autostart(enabled)
+fn get_login_autostart() -> bool {
+    is_autostart_enabled()
+}
+
+#[tauri::command]
+fn set_login_autostart(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    set_autostart(enabled)?;
+    state.logs.push(
+        LogCategory::Proxy,
+        if enabled { "已开启开机自启动" } else { "已关闭开机自启动" },
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -329,6 +591,25 @@ fn open_data_dir(state: State<'_, AppState>) -> Result<(), String> {
             .map_err(|e| format!("open Finder failed: {e}"))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn minimize_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn hide_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn close_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        window.hide().map_err(|e| e.to_string())
+    } else {
+        window.close().map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -374,9 +655,11 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// CRITICAL: Must be `async fn` so Windows WebView2 never deadlocks on the main UI thread (wry#583)
 #[tauri::command]
-fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         return Ok(());
@@ -398,9 +681,11 @@ fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// CRITICAL: Must be `async fn` so Windows WebView2 never deadlocks on the main UI thread (wry#583)
 #[tauri::command]
-fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("logs") {
+        let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         return Ok(());
@@ -428,6 +713,7 @@ fn toggle_main_window(app: &tauri::AppHandle) {
         if visible {
             let _ = win.hide();
         } else {
+            let _ = win.unminimize();
             let _ = win.show();
             let _ = win.set_focus();
         }
@@ -440,9 +726,14 @@ pub fn run() {
     let secret_store = Arc::new(SecretStore::new(data_dir.clone()).expect("init secret store"));
     let system_proxy =
         Arc::new(SystemProxyManager::new(data_dir.clone()).expect("init system proxy"));
+    let logs = Arc::new(LogStore::new());
 
     let initial_config = config_store.load();
-    // Respect Fail-Closed invariant: only auto-restore system proxy on crash if LeakGuard is Off.
+    logs.push(
+        LogCategory::Proxy,
+        format!("DualTunnel 已启动（本机端口 :{}）", initial_config.internet.mixed_port),
+    );
+
     if should_auto_restore_system_proxy(initial_config.internet.leak_guard.mode) {
         let _ = system_proxy.recover_if_dirty();
     }
@@ -456,25 +747,41 @@ pub fn run() {
     let registry = Arc::new(crate::core::contracts::ProviderRegistry::default());
     extensions::register_all(&registry, data_dir.clone(), mihomo.clone());
 
-    // Auto-start managed mihomo when internet plane is enabled and subscription.yaml exists
     let sub_path = data_dir.join("mihomo").join("subscription.yaml");
     if initial_config.internet.enabled && sub_path.exists() {
         let mihomo_bg = mihomo.clone();
+        let logs_bg = logs.clone();
         let sub_str = sub_path.to_string_lossy().to_string();
         let guard_cfg = initial_config.internet.leak_guard.clone();
         let mode_init = initial_config.internet.proxy_mode;
         let enable_sys_proxy = initial_config.internet.system_proxy_enabled;
         std::thread::spawn(move || {
-            if mihomo_bg
-                .start_with_guard(&sub_str, &CoexistenceHints::default(), &guard_cfg)
-                .is_ok()
-            {
-                let _ = mihomo_bg.set_mode(mode_init);
-                if enable_sys_proxy {
-                    let _ = mihomo_bg.set_system_proxy(true);
+            match mihomo_bg.start_with_guard(&sub_str, &CoexistenceHints::default(), &guard_cfg) {
+                Ok(()) => {
+                    let _ = mihomo_bg.set_mode(mode_init);
+                    if enable_sys_proxy {
+                        let _ = mihomo_bg.set_system_proxy(true);
+                    }
+                    let snap = mihomo_bg.snapshot();
+                    let group_count = snap.groups.len();
+                    logs_bg.push(
+                        LogCategory::Proxy,
+                        format!("外网内核已就绪（已加载 {group_count} 个分组）"),
+                    );
+                }
+                Err(err) => {
+                    logs_bg.push(
+                        LogCategory::Proxy,
+                        format!("外网内核启动异常：{err}"),
+                    );
                 }
             }
         });
+    } else {
+        logs.push(
+            LogCategory::Proxy,
+            "尚未导入外网订阅配置，可在「设置 → 外网」中添加",
+        );
     }
 
     let orchestrator = CoexistenceOrchestrator::new(registry.clone(), secret_store.clone());
@@ -487,12 +794,14 @@ pub fn run() {
         mihomo,
         registry: registry.clone(),
         orchestrator,
+        logs,
         config: RwLock::new(initial_config),
     };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
                 let _ = win.show();
                 let _ = win.set_focus();
             }
@@ -510,16 +819,16 @@ pub fn run() {
         .setup(|app| {
             build_main_window(app.handle())?;
 
-            // Register cross-platform global hotkey (macOS: Alt+Super+V, Windows: Ctrl+Alt+V)
             #[cfg(target_os = "macos")]
             let hotkey = "Alt+Super+V";
             #[cfg(not(target_os = "macos"))]
             let hotkey = "Ctrl+Alt+V";
             let _ = app.global_shortcut().register(hotkey);
 
-            // Native system tray with quick-toggle left click and context menu right click
-            let show_item = MenuItem::with_id(app, "show", "显示 / 隐藏主窗口", true, None::<&str>)?;
-            let reset_item = MenuItem::with_id(app, "reset_proxy", "重置系统代理", true, None::<&str>)?;
+            let show_item =
+                MenuItem::with_id(app, "show", "显示 / 隐藏主窗口", true, None::<&str>)?;
+            let reset_item =
+                MenuItem::with_id(app, "reset_proxy", "重置系统代理", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &reset_item, &quit_item])?;
 
@@ -532,6 +841,8 @@ pub fn run() {
                     "reset_proxy" => {
                         let st = app.state::<AppState>();
                         let _ = st.system_proxy.disable();
+                        st.logs
+                            .push(LogCategory::Proxy, "已从系统托盘重置系统代理");
                     }
                     "quit" => {
                         let st = app.state::<AppState>();
@@ -562,11 +873,13 @@ pub fn run() {
             get_config,
             save_config,
             export_config_json,
+            export_config_to_file,
             import_config_json,
             list_intranet_providers,
             save_profile_secret,
             clear_profile_secret,
             get_secret_status,
+            get_intranet_state,
             connect_intranet,
             disconnect_intranet,
             probe_network_env,
@@ -575,15 +888,22 @@ pub fn run() {
             test_proxy_group_delays,
             set_proxy_mode,
             set_system_proxy,
+            set_tun_mode,
             reset_system_proxy,
+            get_runtime_logs,
+            clear_runtime_logs,
             sanitize_logs_for_export,
             evaluate_exit_ip_country,
             update_subscription_yaml,
             pull_subscription_url,
             rollback_subscription_yaml,
+            get_login_autostart,
             set_login_autostart,
             get_data_dir,
             open_data_dir,
+            minimize_window,
+            hide_window,
+            close_window,
             quit_app,
             open_settings_window,
             open_logs_window,
@@ -591,7 +911,6 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == "main" {
-                    // Hide main control center to tray instead of killing active proxy tunnels
                     api.prevent_close();
                     let _ = window.hide();
                 }

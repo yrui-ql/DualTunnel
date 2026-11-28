@@ -1,29 +1,46 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { bridge } from '../services/bridge';
+import { LogCategory, RuntimeLogEntry } from '../types/contracts';
 import { WindowTitlebar } from './WindowTitlebar';
 
-type LogFilter = 'all' | 'intranet' | 'proxy' | 'sense';
-
-interface LogEntry {
-  time: string;
-  tag: 'intranet' | 'proxy' | 'sense';
-  msg: string;
-}
+type LogFilter = 'all' | LogCategory;
 
 export function LogsWindow({ isMac }: { isMac: boolean }) {
   const [filter, setFilter] = useState<LogFilter>('all');
   const [toast, setToast] = useState<string | null>(null);
-  const [logs, setLogs] = useState<LogEntry[]>([
-    { time: '就绪', tag: 'proxy', msg: 'DualTunnel 已启动' },
-  ]);
+  const [logs, setLogs] = useState<RuntimeLogEntry[]>([]);
 
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((c) => (c === msg ? null : c)), 2000);
   };
 
+  const loadLogs = async () => {
+    const items = await bridge.getRuntimeLogs();
+    setLogs(items);
+  };
+
+  useEffect(() => {
+    void loadLogs();
+    const timer = window.setInterval(() => {
+      void loadLogs();
+    }, 1500);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') void bridge.closeCurrentWindow();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
   const filtered = filter === 'all' ? logs : logs.filter((l) => l.tag === filter);
-  const labels = { intranet: '[内网]', proxy: '[外网]', sense: '[检测]' };
+  const labels: Record<LogCategory, string> = {
+    intranet: '[内网]',
+    proxy: '[外网]',
+    sense: '[检测]',
+  };
 
   return (
     <div className="logs-shell">
@@ -58,7 +75,16 @@ export function LogsWindow({ isMac }: { isMac: boolean }) {
           <button
             className="btn-secondary"
             onClick={async () => {
-              const raw = logs.map((l) => `${l.time} ${labels[l.tag]} ${l.msg}`);
+              await loadLogs();
+              showToast('日志已刷新');
+            }}
+          >
+            刷新
+          </button>
+          <button
+            className="btn-secondary"
+            onClick={async () => {
+              const raw = filtered.map((l) => `${l.time} ${labels[l.tag]} ${l.msg}`);
               const safe = await bridge.sanitizeLogsForExport(raw);
               await navigator.clipboard?.writeText(safe.join('\n')).catch(() => {});
               showToast('已脱敏复制日志到剪贴板');
@@ -66,7 +92,14 @@ export function LogsWindow({ isMac }: { isMac: boolean }) {
           >
             复制日志（自动脱敏）
           </button>
-          <button className="btn-secondary" onClick={() => setLogs([])}>
+          <button
+            className="btn-secondary"
+            onClick={async () => {
+              await bridge.clearRuntimeLogs();
+              setLogs([]);
+              showToast('日志已清空');
+            }}
+          >
             清空
           </button>
         </div>
@@ -76,7 +109,7 @@ export function LogsWindow({ isMac }: { isMac: boolean }) {
           <div style={{ color: 'var(--text-tertiary)', paddingTop: 12 }}>暂无日志记录</div>
         ) : (
           filtered.map((l, i) => (
-            <div key={i} className="log-line">
+            <div key={`${l.time}-${i}`} className="log-line">
               <span className="log-time">{l.time}</span>
               <span className={`log-tag ${l.tag}`}>{labels[l.tag]}</span>
               <span>{l.msg}</span>
