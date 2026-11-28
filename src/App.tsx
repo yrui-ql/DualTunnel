@@ -61,6 +61,7 @@ export function App() {
   const [providers, setProviders] = useState<IntranetProviderDescriptor[]>([]);
   const [dataDir, setDataDir] = useState<string>('');
   const [autostart, setAutostart] = useState<boolean>(false);
+  const [pinned, setPinned] = useState<boolean>(false);
   const [selectedGroupName, setSelectedGroupName] = useState<string>('');
   const [testingDelay, setTestingDelay] = useState<boolean>(false);
   const [activeTip, setActiveTip] = useState<string | null>(null);
@@ -83,7 +84,13 @@ export function App() {
   useEffect(() => {
     const closeTips = () => setActiveTip(null);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActiveTip(null);
+      if (e.key === 'Escape') {
+        if (activeTip) {
+          setActiveTip(null);
+        } else {
+          void bridge.hideWindow();
+        }
+      }
     };
     window.addEventListener('click', closeTips);
     window.addEventListener('keydown', onKey);
@@ -91,7 +98,7 @@ export function App() {
       window.removeEventListener('click', closeTips);
       window.removeEventListener('keydown', onKey);
     };
-  }, []);
+  }, [activeTip]);
 
   useEffect(() => {
     void (async () => {
@@ -240,12 +247,77 @@ export function App() {
         </div>
       )}
 
-      {/* Fixed Draggable Header */}
-      <div
-        className="dt-row"
-        data-tauri-drag-region
-        style={{ flexShrink: 0, cursor: 'grab' }}
-      >
+      {/* Native-Style Draggable Window Titlebar (macOS Traffic Lights / Windows Controls) */}
+      <div className="dt-titlebar" data-tauri-drag-region>
+        {isMac ? (
+          <>
+            <div className="dt-mac-dots">
+              <button
+                type="button"
+                className="dt-mac-dot close"
+                title="隐藏到菜单栏"
+                onClick={() => void bridge.hideWindow()}
+              />
+              <button
+                type="button"
+                className="dt-mac-dot min"
+                title="最小化"
+                onClick={() => void bridge.minimizeWindow()}
+              />
+            </div>
+            <span className="dt-title-text" data-tauri-drag-region>DualTunnel</span>
+            <button
+              type="button"
+              className={`dt-win-btn ${pinned ? 'pinned' : ''}`}
+              title={pinned ? '取消窗口置顶' : '窗口置顶'}
+              onClick={async () => {
+                const next = !pinned;
+                await bridge.setAlwaysOnTop(next);
+                setPinned(next);
+              }}
+            >
+              📌
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="dt-title-text" data-tauri-drag-region>DualTunnel</span>
+            <div className="dt-win-btns">
+              <button
+                type="button"
+                className={`dt-win-btn ${pinned ? 'pinned' : ''}`}
+                title={pinned ? '取消置顶' : '窗口置顶'}
+                onClick={async () => {
+                  const next = !pinned;
+                  await bridge.setAlwaysOnTop(next);
+                  setPinned(next);
+                }}
+              >
+                📌
+              </button>
+              <button
+                type="button"
+                className="dt-win-btn"
+                title="最小化"
+                onClick={() => void bridge.minimizeWindow()}
+              >
+                ─
+              </button>
+              <button
+                type="button"
+                className="dt-win-btn close"
+                title="隐藏到系统托盘（Esc）"
+                onClick={() => void bridge.hideWindow()}
+              >
+                ✕
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Fixed Header */}
+      <div className="dt-row" style={{ flexShrink: 0 }}>
         <button
           className={`dt-pill ${
             env.kind === 'intranet' ? 'intranet' : env.kind === 'external' ? 'external' : 'neutral'
@@ -854,10 +926,26 @@ export function App() {
             className={`dt-foot-btn ${mainTab === 'settings' ? 'active' : ''}`}
             onClick={() => setMainTab(mainTab === 'settings' ? 'overview' : 'settings')}
           >
-            {mainTab === 'settings' ? '← 返回总览' : '⚙ 设置'}
+            {mainTab === 'settings' ? '← 总览' : '⚙ 设置'}
+          </button>
+          <button
+            className="dt-foot-btn"
+            title="收起到系统托盘（保持后台运行）"
+            onClick={() => void bridge.hideWindow()}
+          >
+            隐藏
           </button>
         </div>
-        <span className="dt-kbd">{hotkeyLabel}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <span className="dt-kbd">{hotkeyLabel}</span>
+          <button
+            className="dt-foot-btn"
+            title="安全退出并恢复系统代理"
+            onClick={() => void bridge.quitApp()}
+          >
+            退出
+          </button>
+        </div>
       </div>
     </div>
   );

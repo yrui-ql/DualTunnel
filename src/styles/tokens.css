@@ -106,12 +106,56 @@ html, body, #root {
   background: var(--surface-popover);
   border: 1px solid var(--border-window);
   border-radius: 14px;
-  padding: 12px 14px 10px;
+  padding: 6px 14px 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   overflow: hidden;
 }
+
+.dt-titlebar {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  cursor: grab;
+}
+.dt-titlebar:active { cursor: grabbing; }
+.dt-title-text {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: -0.01em;
+}
+.dt-win-btns {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.dt-win-btn {
+  width: 24px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.dt-win-btn:hover { background: var(--surface-control-hover); color: var(--text-primary); }
+.dt-win-btn.pinned { color: var(--accent-blue); background: var(--accent-blue-soft); }
+.dt-win-btn.close:hover { background: #e81123; color: #fff; }
+.dt-mac-dots { display: flex; align-items: center; gap: 6px; }
+.dt-mac-dot {
+  width: 11px; height: 11px; border-radius: 999px;
+  border: 0.5px solid rgba(0, 0, 0, 0.14); cursor: pointer; padding: 0;
+}
+.dt-mac-dot.close { background: #ff5f57; }
+.dt-mac-dot.min { background: #febc2e; }
 
 .dt-scroll-body {
   flex: 1;

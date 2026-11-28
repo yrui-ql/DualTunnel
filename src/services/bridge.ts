@@ -313,6 +313,30 @@ export const bridge = {
       await callBackend<void>('set_login_autostart', { enabled });
     }
   },
+
+  async minimizeWindow(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().minimize();
+  },
+
+  async hideWindow(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().hide();
+  },
+
+  async setAlwaysOnTop(flag: boolean): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setAlwaysOnTop(flag);
+  },
+
+  async quitApp(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('quit_app');
+    }
+  },
 };
 
 export function sendSystemNotification(title: string, body: string): void {

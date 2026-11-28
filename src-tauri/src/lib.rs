@@ -271,6 +271,13 @@ fn open_data_dir(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle, state: State<'_, AppState>) {
+    state.system_proxy.restore_if_owned();
+    state.mihomo.stop();
+    app.exit(0);
+}
+
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
@@ -370,7 +377,8 @@ pub fn run() {
             let quit_item = MenuItem::with_id(app, "quit", "退出 DualTunnel", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &reset_item, &quit_item])?;
 
-            let _tray = TrayIconBuilder::new()
+            let mut tray_builder = TrayIconBuilder::new()
+                .tooltip("DualTunnel · 双隧道网络助手")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -382,9 +390,7 @@ pub fn run() {
                     "quit" => {
                         let st = app.state::<AppState>();
                         st.system_proxy.restore_if_owned();
-                        if let Some(net) = st.registry.get_internet("mihomo") {
-                            net.stop();
-                        }
+                        st.mihomo.stop();
                         app.exit(0);
                     }
                     _ => {}
@@ -398,8 +404,11 @@ pub fn run() {
                     {
                         toggle_main_window(tray.app_handle());
                     }
-                })
-                .build(app)?;
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder.build(app)?;
 
             Ok(())
         })
@@ -428,15 +437,20 @@ pub fn run() {
             set_login_autostart,
             get_data_dir,
             open_data_dir,
+            quit_app,
         ])
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                // Hide to system tray instead of killing active proxy tunnels
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            tauri::WindowEvent::Destroyed => {
                 let state = window.state::<AppState>();
                 state.system_proxy.restore_if_owned();
-                if let Some(net) = state.registry.get_internet("mihomo") {
-                    net.stop();
-                }
+                state.mihomo.stop();
             }
+            _ => {}
         })
         .run(tauri::generate_context!())
         .expect("error while running DualTunnel");

@@ -1,6 +1,6 @@
 [package]
 name = "dualtunnel"
-version = "0.2.3"
+version = "0.2.4"
 description = "Cross-platform dual-tunnel network assistant (macOS & Windows)"
 authors = ["DualTunnel Contributors"]
 edition = "2021"
