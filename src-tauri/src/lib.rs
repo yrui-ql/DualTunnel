@@ -338,6 +338,42 @@ fn quit_app(app: tauri::AppHandle, state: State<'_, AppState>) {
     app.exit(0);
 }
 
+fn apply_platform_window_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: tauri::WebviewWindowBuilder<'a, R, M>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    #[cfg(target_os = "macos")]
+    {
+        builder
+            .decorations(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(14.0, 17.0))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder.decorations(false).transparent(true)
+    }
+}
+
+fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
+    let builder = tauri::WebviewWindowBuilder::new(
+        app,
+        "main",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("DualTunnel")
+    .inner_size(420.0, 490.0)
+    .min_inner_size(380.0, 450.0)
+    .resizable(true)
+    .center()
+    .visible(true);
+
+    apply_platform_window_chrome(builder)
+        .build()
+        .map_err(|e| format!("open main window failed: {e}"))?;
+    Ok(())
+}
+
 #[tauri::command]
 fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("settings") {
@@ -345,7 +381,7 @@ fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
         let _ = win.set_focus();
         return Ok(());
     }
-    tauri::WebviewWindowBuilder::new(
+    let builder = tauri::WebviewWindowBuilder::new(
         &app,
         "settings",
         tauri::WebviewUrl::App("index.html?window=settings".into()),
@@ -354,11 +390,11 @@ fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
     .inner_size(540.0, 660.0)
     .min_inner_size(480.0, 560.0)
     .resizable(true)
-    .decorations(false)
-    .transparent(true)
-    .center()
-    .build()
-    .map_err(|e| format!("open settings window failed: {e}"))?;
+    .center();
+
+    apply_platform_window_chrome(builder)
+        .build()
+        .map_err(|e| format!("open settings window failed: {e}"))?;
     Ok(())
 }
 
@@ -369,7 +405,7 @@ fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
         let _ = win.set_focus();
         return Ok(());
     }
-    tauri::WebviewWindowBuilder::new(
+    let builder = tauri::WebviewWindowBuilder::new(
         &app,
         "logs",
         tauri::WebviewUrl::App("index.html?window=logs".into()),
@@ -378,11 +414,11 @@ fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
     .inner_size(740.0, 460.0)
     .min_inner_size(560.0, 360.0)
     .resizable(true)
-    .decorations(false)
-    .transparent(true)
-    .center()
-    .build()
-    .map_err(|e| format!("open logs window failed: {e}"))?;
+    .center();
+
+    apply_platform_window_chrome(builder)
+        .build()
+        .map_err(|e| format!("open logs window failed: {e}"))?;
     Ok(())
 }
 
@@ -472,6 +508,8 @@ pub fn run() {
         )
         .manage(app_state)
         .setup(|app| {
+            build_main_window(app.handle())?;
+
             // Register cross-platform global hotkey (macOS: Alt+Super+V, Windows: Ctrl+Alt+V)
             #[cfg(target_os = "macos")]
             let hotkey = "Alt+Super+V";

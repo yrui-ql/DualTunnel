@@ -142,6 +142,13 @@ html, body, #root {
   background: var(--surface-window);
 }
 
+html[data-os="macos"] .popover-shell,
+html[data-os="macos"] .settings-shell,
+html[data-os="macos"] .logs-shell {
+  border: none;
+  border-radius: 0;
+}
+
 /* Native-Grade Window Titlebar */
 .win-titlebar {
   height: 34px;
@@ -174,14 +181,25 @@ html, body, #root {
   text-overflow: ellipsis;
 }
 
-.mac-lights { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+.mac-native-overlay {
+  height: 36px;
+}
+.mac-native-spacer {
+  width: 72px;
+  flex-shrink: 0;
+}
+
+.mac-lights { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .mac-dot {
   width: 12px; height: 12px; border-radius: 999px;
   border: 0.5px solid rgba(0, 0, 0, 0.16); cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
 }
-.mac-dot.close { background: #ff5f57; }
-.mac-dot.min { background: #febc2e; }
-.mac-dot.tray { background: #28c840; }
+.mac-dot svg { opacity: 0; transition: opacity 0.12s ease; }
+.mac-lights:hover .mac-dot svg { opacity: 1; }
+.mac-dot.close { background: #ff5f57; color: #4d0000; }
+.mac-dot.min { background: #febc2e; color: #5a3e00; }
+.mac-dot.zoom { background: #28c840; color: #004d0d; }
 
 .win-controls { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
 .win-ctrl-btn {

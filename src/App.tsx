@@ -44,7 +44,6 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
   const [tunnelState, setTunnelState] = useState<TunnelState>({ kind: 'disconnected' });
   const [env, setEnv] = useState<NetworkEnv>({ kind: 'unknown' });
   const [probing, setProbing] = useState(false);
-  const [pinned, setPinned] = useState(false);
   const [autostart, setAutostart] = useState(false);
   const [selectedGroupName, setSelectedGroupName] = useState('');
   const [testingDelay, setTestingDelay] = useState(false);
@@ -142,17 +141,9 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
       <WindowTitlebar
         title="DualTunnel"
         isMac={isMac}
-        showPin
-        pinned={pinned}
-        onTogglePin={async () => {
-          const next = !pinned;
-          await bridge.setAlwaysOnTop(next);
-          setPinned(next);
-        }}
         onMinimize={() => void bridge.minimizeWindow()}
-        onHideToTray={() => void bridge.hideWindow()}
         onClose={() => void bridge.hideWindow()}
-        closeTooltip="关闭面板（收起到系统托盘，保持代理运行）"
+        closeTooltip="关闭面板（收起到托盘，保持代理运行）"
       />
 
       {/* Popover Header: Env Pill + [总览 | 节点] */}

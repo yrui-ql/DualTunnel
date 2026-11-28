@@ -12,6 +12,9 @@ window.addEventListener(
   { passive: false },
 );
 
+const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+document.documentElement.dataset.os = isMac ? 'macos' : 'windows';
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
