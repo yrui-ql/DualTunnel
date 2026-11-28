@@ -236,8 +236,12 @@ export function App() {
         </div>
       )}
 
-      {/* Fixed Header */}
-      <div className="dt-row" style={{ flexShrink: 0 }}>
+      {/* Fixed Draggable Header */}
+      <div
+        className="dt-row"
+        data-tauri-drag-region
+        style={{ flexShrink: 0, cursor: 'grab' }}
+      >
         <button
           className={`dt-pill ${
             env.kind === 'intranet' ? 'intranet' : env.kind === 'external' ? 'external' : 'neutral'
@@ -794,8 +798,8 @@ export function App() {
         )}
       </div>
 
-      {/* Fixed Footer */}
-      <div className="dt-footer">
+      {/* Fixed Footer (also draggable on blank area) */}
+      <div className="dt-footer" data-tauri-drag-region>
         <div style={{ display: 'flex', gap: 2 }}>
           <button
             className={`dt-foot-btn ${mainTab === 'settings' ? 'active' : ''}`}
