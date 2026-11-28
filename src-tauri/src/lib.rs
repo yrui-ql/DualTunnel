@@ -230,8 +230,68 @@ fn evaluate_exit_ip_country(state: State<'_, AppState>, country_code: String) ->
 }
 
 #[tauri::command]
-fn update_subscription_yaml(state: State<'_, AppState>, raw_yaml: String) -> Result<usize, String> {
-    atomic_update_subscription(&state.data_dir.join("mihomo"), &raw_yaml)
+fn update_subscription_yaml(
+    state: State<'_, AppState>,
+    raw_yaml: String,
+) -> Result<(usize, InternetSnapshot), String> {
+    let mihomo_dir = state.data_dir.join("mihomo");
+    let count = atomic_update_subscription(&mihomo_dir, &raw_yaml)?;
+    let cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    state.mihomo.set_mixed_port(cfg.internet.mixed_port);
+    let sub_path = mihomo_dir.join("subscription.yaml");
+    let _ = state.mihomo.start_with_guard(
+        &sub_path.to_string_lossy(),
+        &CoexistenceHints::default(),
+        &cfg.internet.leak_guard,
+    );
+    Ok((count, state.mihomo.snapshot()))
+}
+
+#[tauri::command]
+fn pull_subscription_url(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<(usize, InternetSnapshot), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("订阅地址不能为空".to_string());
+    }
+    let resp = ureq::get(trimmed)
+        .set("User-Agent", "clash-verge/v1.7.7 mihomo/1.19")
+        .timeout(std::time::Duration::from_secs(15))
+        .call()
+        .map_err(|e| format!("拉取订阅失败: {e}"))?;
+    let body = resp
+        .into_string()
+        .map_err(|e| format!("读取订阅响应失败: {e}"))?;
+
+    let mihomo_dir = state.data_dir.join("mihomo");
+    let count = atomic_update_subscription(&mihomo_dir, &body)?;
+
+    // Persist subscription URL locally (never in repository)
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    cfg.internet.subscription_url = trimmed.to_string();
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+
+    state.mihomo.set_mixed_port(cfg.internet.mixed_port);
+    let sub_path = mihomo_dir.join("subscription.yaml");
+    let _ = state.mihomo.start_with_guard(
+        &sub_path.to_string_lossy(),
+        &CoexistenceHints::default(),
+        &cfg.internet.leak_guard,
+    );
+    Ok((count, state.mihomo.snapshot()))
 }
 
 #[tauri::command]
@@ -433,6 +493,7 @@ pub fn run() {
             sanitize_logs_for_export,
             evaluate_exit_ip_country,
             update_subscription_yaml,
+            pull_subscription_url,
             rollback_subscription_yaml,
             set_login_autostart,
             get_data_dir,

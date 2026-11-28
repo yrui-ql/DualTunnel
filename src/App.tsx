@@ -44,7 +44,7 @@ function InfoTip({ id, text, activeTip, onToggle }: {
 
 export function App() {
   const [mainTab, setMainTab] = useState<MainTab>('overview');
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('intranet');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('internet');
   const [config, setConfig] = useState<AppConfig>(createFreshConfig);
   const [snapshot, setSnapshot] = useState<InternetSnapshot>({
     isRunning: false,
@@ -64,6 +64,7 @@ export function App() {
   const [pinned, setPinned] = useState<boolean>(false);
   const [selectedGroupName, setSelectedGroupName] = useState<string>('');
   const [testingDelay, setTestingDelay] = useState<boolean>(false);
+  const [pullingSub, setPullingSub] = useState<boolean>(false);
   const [activeTip, setActiveTip] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -72,6 +73,7 @@ export function App() {
   const [retention, setRetention] = useState<PasswordRetention>('threeMonths');
   const [includeSubOnExport, setIncludeSubOnExport] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const yamlInputRef = useRef<HTMLInputElement>(null);
 
   const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
   const hotkeyLabel = isMac ? '⌥⌘V' : 'Ctrl+Alt+V';
@@ -546,17 +548,17 @@ export function App() {
             <div className="dt-seg" style={{ width: '100%' }}>
               <button
                 style={{ flex: 1 }}
+                className={settingsTab === 'internet' ? 'active' : ''}
+                onClick={() => setSettingsTab('internet')}
+              >
+                外网与订阅
+              </button>
+              <button
+                style={{ flex: 1 }}
                 className={settingsTab === 'intranet' ? 'active' : ''}
                 onClick={() => setSettingsTab('intranet')}
               >
                 内网隧道
-              </button>
-              <button
-                style={{ flex: 1 }}
-                className={settingsTab === 'internet' ? 'active' : ''}
-                onClick={() => setSettingsTab('internet')}
-              >
-                外网与防泄漏
               </button>
               <button
                 style={{ flex: 1 }}
@@ -697,111 +699,200 @@ export function App() {
             )}
 
             {settingsTab === 'internet' && (
-              <div className="dt-card">
-                <div className="dt-card-title">
-                  <span>外网防泄漏熔断（LeakGuard）</span>
-                  <InfoTip
-                    id="lg-tip"
-                    text="代理失效或出口漂移到禁止区域时触发 0ms 阻断（REJECT，永不回落直连）并发送系统通知；网络恢复自动重连。"
-                    activeTip={activeTip}
-                    onToggle={toggleTip}
-                  />
+              <>
+                <div className="dt-card">
+                  <div className="dt-card-title">外网订阅与端口</div>
+                  <div className="dt-field">
+                    <label className="dt-label">订阅地址（Clash / mihomo YAML）</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="dt-input"
+                        placeholder="https://..."
+                        value={config.internet.subscriptionUrl}
+                        onChange={(e) =>
+                          setConfig({
+                            ...config,
+                            internet: { ...config.internet, subscriptionUrl: e.target.value },
+                          })
+                        }
+                      />
+                      <button
+                        className="dt-btn-pri"
+                        style={{ flexShrink: 0 }}
+                        disabled={pullingSub}
+                        onClick={async () => {
+                          setPullingSub(true);
+                          try {
+                            const [count, nextSnap] = await bridge.pullSubscriptionUrl(
+                              config.internet.subscriptionUrl,
+                            );
+                            setSnapshot(nextSnap);
+                            showToast(`订阅更新成功（共 ${count} 个节点）`);
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : '拉取订阅失败');
+                          } finally {
+                            setPullingSub(false);
+                          }
+                        }}
+                      >
+                        {pullingSub ? '更新中…' : '拉取'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="dt-row">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>混合端口</span>
+                      <input
+                        className="dt-input"
+                        type="number"
+                        style={{ width: 80, height: 26 }}
+                        value={config.internet.mixedPort}
+                        onChange={(e) =>
+                          setConfig({
+                            ...config,
+                            internet: {
+                              ...config.internet,
+                              mixedPort: Number(e.target.value) || 7897,
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                    <button
+                      className="dt-btn-sec"
+                      onClick={() => yamlInputRef.current?.click()}
+                    >
+                      导入本地 YAML…
+                    </button>
+                    <input
+                      ref={yamlInputRef}
+                      type="file"
+                      accept=".yaml,.yml,text/yaml"
+                      style={{ display: 'none' }}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          const [count, nextSnap] = await bridge.importSubscriptionYaml(await f.text());
+                          setSnapshot(nextSnap);
+                          showToast(`已导入本地订阅（${count} 个节点）`);
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : '导入 YAML 失败');
+                        } finally {
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="dt-field">
-                  <label className="dt-label">熔断策略</label>
-                  <select
-                    className="dt-select"
-                    value={config.internet.leakGuard.mode}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        internet: {
-                          ...config.internet,
-                          leakGuard: {
-                            ...config.internet.leakGuard,
-                            mode: e.target.value as LeakGuardMode,
+
+                <div className="dt-card">
+                  <div className="dt-card-title">
+                    <span>外网防泄漏熔断（LeakGuard）</span>
+                    <InfoTip
+                      id="lg-tip"
+                      text="代理失效或出口漂移到禁止区域时触发 0ms 阻断（REJECT，永不回落直连）并发送系统通知；网络恢复自动重连。"
+                      activeTip={activeTip}
+                      onToggle={toggleTip}
+                    />
+                  </div>
+                  <div className="dt-field">
+                    <label className="dt-label">熔断策略</label>
+                    <select
+                      className="dt-select"
+                      value={config.internet.leakGuard.mode}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          internet: {
+                            ...config.internet,
+                            leakGuard: {
+                              ...config.internet.leakGuard,
+                              mode: e.target.value as LeakGuardMode,
+                            },
                           },
-                        },
-                      })
-                    }
-                  >
-                    <option value="failClosed">Fail-Closed 阻断（推荐）</option>
-                    <option value="strictKillSwitch">严格模式（崩溃时断网）</option>
-                    <option value="off">关闭</option>
-                  </select>
-                </div>
-                <div className="dt-field">
-                  <label className="dt-label">允许出口区域</label>
-                  <input
-                    className="dt-input"
-                    placeholder="ISO 代码，如 JP, SG, US"
-                    value={config.internet.leakGuard.allowedExitCountries.join(', ')}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        internet: {
-                          ...config.internet,
-                          leakGuard: {
-                            ...config.internet.leakGuard,
-                            allowedExitCountries: e.target.value
-                              .split(',')
-                              .map((s) => s.trim().toUpperCase())
-                              .filter(Boolean),
-                          },
-                        },
-                      })
-                    }
-                  />
-                </div>
-                <div className="dt-field">
-                  <label className="dt-label">严控防漏域名</label>
-                  <input
-                    className="dt-input"
-                    placeholder="openai.com, claude.ai"
-                    value={config.internet.leakGuard.safeRegionGroup.strictDomains.join(', ')}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        internet: {
-                          ...config.internet,
-                          leakGuard: {
-                            ...config.internet.leakGuard,
-                            safeRegionGroup: {
-                              ...config.internet.leakGuard.safeRegionGroup,
-                              enabled: e.target.value.trim().length > 0,
-                              strictDomains: e.target.value
+                        })
+                      }
+                    >
+                      <option value="failClosed">Fail-Closed 阻断（推荐）</option>
+                      <option value="strictKillSwitch">严格模式（崩溃时断网）</option>
+                      <option value="off">关闭</option>
+                    </select>
+                  </div>
+                  <div className="dt-field">
+                    <label className="dt-label">允许出口区域</label>
+                    <input
+                      className="dt-input"
+                      placeholder="ISO 代码，如 JP, SG, US"
+                      value={config.internet.leakGuard.allowedExitCountries.join(', ')}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          internet: {
+                            ...config.internet,
+                            leakGuard: {
+                              ...config.internet.leakGuard,
+                              allowedExitCountries: e.target.value
                                 .split(',')
-                                .map((s) => s.trim())
+                                .map((s) => s.trim().toUpperCase())
                                 .filter(Boolean),
                             },
                           },
-                        },
-                      })
-                    }
-                  />
-                </div>
-                <div className="dt-row">
-                  <span style={{ fontSize: 12 }}>禁用 IPv6 侧漏</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={config.internet.leakGuard.blockIpv6Leak}
-                    className={`dt-toggle ${config.internet.leakGuard.blockIpv6Leak ? 'on' : ''}`}
-                    onClick={() =>
-                      setConfig({
-                        ...config,
-                        internet: {
-                          ...config.internet,
-                          leakGuard: {
-                            ...config.internet.leakGuard,
-                            blockIpv6Leak: !config.internet.leakGuard.blockIpv6Leak,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="dt-field">
+                    <label className="dt-label">严控防漏域名</label>
+                    <input
+                      className="dt-input"
+                      placeholder="openai.com, claude.ai"
+                      value={config.internet.leakGuard.safeRegionGroup.strictDomains.join(', ')}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          internet: {
+                            ...config.internet,
+                            leakGuard: {
+                              ...config.internet.leakGuard,
+                              safeRegionGroup: {
+                                ...config.internet.leakGuard.safeRegionGroup,
+                                enabled: e.target.value.trim().length > 0,
+                                strictDomains: e.target.value
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean),
+                              },
+                            },
                           },
-                        },
-                      })
-                    }
-                  />
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="dt-row">
+                    <span style={{ fontSize: 12 }}>禁用 IPv6 侧漏</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={config.internet.leakGuard.blockIpv6Leak}
+                      className={`dt-toggle ${config.internet.leakGuard.blockIpv6Leak ? 'on' : ''}`}
+                      onClick={() =>
+                        setConfig({
+                          ...config,
+                          internet: {
+                            ...config.internet,
+                            leakGuard: {
+                              ...config.internet.leakGuard,
+                              blockIpv6Leak: !config.internet.leakGuard.blockIpv6Leak,
+                            },
+                          },
+                        })
+                      }
+                    />
+                  </div>
                 </div>
-              </div>
+              </>
             )}
 
             {settingsTab === 'general' && (

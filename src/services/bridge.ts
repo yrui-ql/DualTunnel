@@ -241,6 +241,21 @@ export const bridge = {
     return structuredClone(fallbackSnapshot);
   },
 
+  async pullSubscriptionUrl(url: string): Promise<[number, InternetSnapshot]> {
+    if (isTauriRuntime()) {
+      return callBackend<[number, InternetSnapshot]>('pull_subscription_url', { url });
+    }
+    fallbackConfig.internet.subscriptionUrl = url;
+    return [fallbackSnapshot.groups[0]?.nodes.length ?? 0, structuredClone(fallbackSnapshot)];
+  },
+
+  async importSubscriptionYaml(rawYaml: string): Promise<[number, InternetSnapshot]> {
+    if (isTauriRuntime()) {
+      return callBackend<[number, InternetSnapshot]>('update_subscription_yaml', { rawYaml });
+    }
+    return [fallbackSnapshot.groups[0]?.nodes.length ?? 0, structuredClone(fallbackSnapshot)];
+  },
+
   async setProxyMode(mode: ProxyMode): Promise<void> {
     if (isTauriRuntime()) {
       await callBackend<void>('set_proxy_mode', { mode });
