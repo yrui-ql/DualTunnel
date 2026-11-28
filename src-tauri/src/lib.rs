@@ -5,8 +5,8 @@ pub mod providers;
 use crate::core::autostart::set_autostart;
 use crate::core::config_store::{AppConfig, ConfigStore, ImportStrategy};
 use crate::core::contracts::{
-    InternetSnapshot, IntranetProviderDescriptor, NetworkEnv, PasswordRetention, ProxyMode,
-    TunnelState,
+    CoexistenceHints, InternetProvider, InternetSnapshot, IntranetProviderDescriptor, NetworkEnv,
+    PasswordRetention, ProxyMode, TunnelState,
 };
 use crate::core::leak_guard::{
     evaluate_exit_country, should_auto_restore_system_proxy, ExitCheckDecision,
@@ -17,6 +17,7 @@ use crate::core::orchestrator::CoexistenceOrchestrator;
 use crate::core::secret_store::{SecretStatus, SecretStore};
 use crate::core::subscription_store::{atomic_update_subscription, rollback_subscription};
 use crate::core::system_proxy::SystemProxyManager;
+use crate::providers::mihomo_internet::MihomoInternetProvider;
 use chrono::Utc;
 use directories::ProjectDirs;
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ pub struct AppState {
     pub config_store: ConfigStore,
     pub secret_store: Arc<SecretStore>,
     pub system_proxy: Arc<SystemProxyManager>,
+    pub mihomo: Arc<MihomoInternetProvider>,
     pub registry: Arc<crate::core::contracts::ProviderRegistry>,
     pub orchestrator: CoexistenceOrchestrator,
     pub config: RwLock<AppConfig>,
@@ -167,11 +169,26 @@ fn probe_network_env(state: State<'_, AppState>) -> NetworkEnv {
 
 #[tauri::command]
 fn get_internet_snapshot(state: State<'_, AppState>) -> InternetSnapshot {
-    state
-        .registry
-        .get_internet("mihomo")
-        .map(|p| p.snapshot())
-        .unwrap_or_default()
+    let _ = state.mihomo.refresh_from_controller();
+    state.mihomo.snapshot()
+}
+
+#[tauri::command]
+fn select_proxy_node(
+    state: State<'_, AppState>,
+    group: String,
+    node: String,
+) -> Result<InternetSnapshot, String> {
+    state.mihomo.select_node(&group, &node)?;
+    Ok(state.mihomo.snapshot())
+}
+
+#[tauri::command]
+fn test_proxy_group_delays(
+    state: State<'_, AppState>,
+    group: String,
+) -> Result<InternetSnapshot, String> {
+    state.mihomo.test_group_delays(&group)
 }
 
 #[tauri::command]
@@ -279,8 +296,35 @@ pub fn run() {
         let _ = system_proxy.recover_if_dirty();
     }
 
+    let mihomo = Arc::new(MihomoInternetProvider::new(
+        data_dir.clone(),
+        system_proxy.clone(),
+    ));
+    mihomo.set_mixed_port(initial_config.internet.mixed_port);
+
     let registry = Arc::new(crate::core::contracts::ProviderRegistry::default());
-    extensions::register_all(&registry, data_dir.clone(), system_proxy.clone());
+    extensions::register_all(&registry, data_dir.clone(), mihomo.clone());
+
+    // Auto-start managed mihomo when internet plane is enabled and subscription.yaml exists
+    let sub_path = data_dir.join("mihomo").join("subscription.yaml");
+    if initial_config.internet.enabled && sub_path.exists() {
+        let mihomo_bg = mihomo.clone();
+        let sub_str = sub_path.to_string_lossy().to_string();
+        let guard_cfg = initial_config.internet.leak_guard.clone();
+        let mode_init = initial_config.internet.proxy_mode;
+        let enable_sys_proxy = initial_config.internet.system_proxy_enabled;
+        std::thread::spawn(move || {
+            if mihomo_bg
+                .start_with_guard(&sub_str, &CoexistenceHints::default(), &guard_cfg)
+                .is_ok()
+            {
+                let _ = mihomo_bg.set_mode(mode_init);
+                if enable_sys_proxy {
+                    let _ = mihomo_bg.set_system_proxy(true);
+                }
+            }
+        });
+    }
 
     let orchestrator = CoexistenceOrchestrator::new(registry.clone(), secret_store.clone());
 
@@ -289,6 +333,7 @@ pub fn run() {
         config_store,
         secret_store,
         system_proxy: system_proxy.clone(),
+        mihomo,
         registry: registry.clone(),
         orchestrator,
         config: RwLock::new(initial_config),
@@ -371,6 +416,8 @@ pub fn run() {
             disconnect_intranet,
             probe_network_env,
             get_internet_snapshot,
+            select_proxy_node,
+            test_proxy_group_delays,
             set_proxy_mode,
             set_system_proxy,
             reset_system_proxy,

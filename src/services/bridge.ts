@@ -225,6 +225,22 @@ export const bridge = {
     return structuredClone(fallbackSnapshot);
   },
 
+  async selectProxyNode(group: string, node: string): Promise<InternetSnapshot> {
+    if (isTauriRuntime()) {
+      return callBackend<InternetSnapshot>('select_proxy_node', { group, node });
+    }
+    const grp = fallbackSnapshot.groups.find((g) => g.name === group);
+    if (grp) grp.selected = node;
+    return structuredClone(fallbackSnapshot);
+  },
+
+  async testProxyGroupDelays(group: string): Promise<InternetSnapshot> {
+    if (isTauriRuntime()) {
+      return callBackend<InternetSnapshot>('test_proxy_group_delays', { group });
+    }
+    return structuredClone(fallbackSnapshot);
+  },
+
   async setProxyMode(mode: ProxyMode): Promise<void> {
     if (isTauriRuntime()) {
       await callBackend<void>('set_proxy_mode', { mode });

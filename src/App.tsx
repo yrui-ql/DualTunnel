@@ -61,6 +61,8 @@ export function App() {
   const [providers, setProviders] = useState<IntranetProviderDescriptor[]>([]);
   const [dataDir, setDataDir] = useState<string>('');
   const [autostart, setAutostart] = useState<boolean>(false);
+  const [selectedGroupName, setSelectedGroupName] = useState<string>('');
+  const [testingDelay, setTestingDelay] = useState<boolean>(false);
   const [activeTip, setActiveTip] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -221,8 +223,10 @@ export function App() {
           ? 'failed'
           : 'disconnected';
 
-  const currentNodes = snapshot.groups[0]?.nodes ?? [];
-  const selectedNodeName = snapshot.groups[0]?.selected ?? currentNodes[0]?.name ?? '';
+  const activeGroup =
+    snapshot.groups.find((g) => g.name === selectedGroupName) ?? snapshot.groups[0];
+  const currentNodes = activeGroup?.nodes ?? [];
+  const selectedNodeName = activeGroup?.selected ?? currentNodes[0]?.name ?? '';
   const selectedNode = currentNodes.find((n) => n.name === selectedNodeName) ?? currentNodes[0];
 
   const latClass = (ms: number | null) =>
@@ -261,7 +265,13 @@ export function App() {
           <button className={mainTab === 'overview' ? 'active' : ''} onClick={() => setMainTab('overview')}>
             总览
           </button>
-          <button className={mainTab === 'nodes' ? 'active' : ''} onClick={() => setMainTab('nodes')}>
+          <button
+            className={mainTab === 'nodes' ? 'active' : ''}
+            onClick={async () => {
+              setMainTab('nodes');
+              setSnapshot(await bridge.getInternetSnapshot());
+            }}
+          >
             节点
           </button>
           <button className={mainTab === 'settings' ? 'active' : ''} onClick={() => setMainTab('settings')}>
@@ -393,30 +403,69 @@ export function App() {
 
         {mainTab === 'nodes' && (
           <div className="dt-card">
-            <div className="dt-card-title">{snapshot.primaryGroupName}</div>
-            <div className="dt-hairline" />
-            {currentNodes.map((n) => (
+            <div className="dt-row">
+              <select
+                className="dt-select"
+                style={{ width: 'auto', minWidth: 140, height: 26, fontSize: 11.5 }}
+                value={activeGroup?.name ?? ''}
+                onChange={(e) => setSelectedGroupName(e.target.value)}
+              >
+                {snapshot.groups.map((g) => (
+                  <option key={g.name} value={g.name}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
               <button
-                key={n.name}
-                className={`dt-node-row ${n.name === selectedNodeName ? 'selected' : ''}`}
-                onClick={() => {
-                  setSnapshot((s) => ({
-                    ...s,
-                    groups: s.groups.map((g, i) => (i === 0 ? { ...g, selected: n.name } : g)),
-                  }));
-                  showToast(`已切换节点：${n.name}`);
+                className="dt-btn-sec"
+                disabled={testingDelay || !activeGroup}
+                onClick={async () => {
+                  if (!activeGroup) return;
+                  setTestingDelay(true);
+                  try {
+                    const next = await bridge.testProxyGroupDelays(activeGroup.name);
+                    setSnapshot(next);
+                    showToast(`${activeGroup.name} 测速完成`);
+                  } finally {
+                    setTestingDelay(false);
+                  }
                 }}
               >
-                <span style={{ width: 12 }}>{n.name === selectedNodeName ? '✓' : ''}</span>
-                <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {n.name}
-                </span>
-                <span className="dt-badge">{n.protocolType}</span>
-                <span className={`dt-lat ${latClass(n.delayMs)}`}>
-                  {n.delayMs != null ? `${n.delayMs} ms` : '--'}
-                </span>
+                {testingDelay ? '测速中…' : '测速'}
               </button>
-            ))}
+            </div>
+            <div className="dt-hairline" />
+            {currentNodes.length === 0 ? (
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', padding: '12px 0', textAlign: 'center' }}>
+                正在等待代理内核就绪或尚未导入订阅
+              </div>
+            ) : (
+              currentNodes.map((n) => (
+                <button
+                  key={n.name}
+                  className={`dt-node-row ${n.name === selectedNodeName ? 'selected' : ''}`}
+                  onClick={async () => {
+                    if (!activeGroup) return;
+                    try {
+                      const next = await bridge.selectProxyNode(activeGroup.name, n.name);
+                      setSnapshot(next);
+                      showToast(`已切换节点：${n.name}`);
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : '切换节点失败');
+                    }
+                  }}
+                >
+                  <span style={{ width: 12 }}>{n.name === selectedNodeName ? '✓' : ''}</span>
+                  <span style={{ flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {n.name}
+                  </span>
+                  <span className="dt-badge">{n.protocolType}</span>
+                  <span className={`dt-lat ${latClass(n.delayMs)}`}>
+                    {n.delayMs != null ? `${n.delayMs} ms` : '--'}
+                  </span>
+                </button>
+              ))
+            )}
           </div>
         )}
 

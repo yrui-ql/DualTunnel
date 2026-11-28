@@ -1,5 +1,4 @@
 use crate::core::contracts::ProviderRegistry;
-use crate::core::system_proxy::SystemProxyManager;
 use crate::providers::cisco_cli::CiscoCliProvider;
 use crate::providers::external_plugin::load_external_plugins;
 use crate::providers::mihomo_internet::MihomoInternetProvider;
@@ -14,10 +13,10 @@ use std::sync::Arc;
 pub fn register_all(
     registry: &ProviderRegistry,
     work_dir: PathBuf,
-    system_proxy: Arc<SystemProxyManager>,
+    mihomo: Arc<MihomoInternetProvider>,
 ) {
     let providers_dir = work_dir.join("providers");
-    registry.register_internet(Arc::new(MihomoInternetProvider::new(work_dir, system_proxy)));
+    registry.register_internet(mihomo);
 
     // Built-in lightweight protocol adapters (zero private data, detect host CLI on demand)
     registry.register_intranet(Arc::new(CiscoCliProvider::new()));

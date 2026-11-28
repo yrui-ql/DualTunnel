@@ -1,6 +1,6 @@
 [package]
 name = "dualtunnel"
-version = "0.2.1"
+version = "0.2.2"
 description = "Cross-platform dual-tunnel network assistant (macOS & Windows)"
 authors = ["DualTunnel Contributors"]
 edition = "2021"
@@ -25,6 +25,8 @@ rand = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 directories = "5"
 thiserror = "2"
+ureq = { version = "2", features = ["json"] }
+urlencoding = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

@@ -40,12 +40,56 @@ pub fn merge_subscription_with_guard(
     fs::write(runtime_path, merged).map_err(|e| format!("write runtime.yaml failed: {e}"))
 }
 
+pub fn merge_subscription_with_controller(
+    subscription_path: &Path,
+    runtime_path: &Path,
+    hints: &CoexistenceHints,
+    probe_address: Option<&str>,
+    mixed_port: u16,
+    leak_guard: &LeakGuardConfig,
+    controller_addr: Option<&str>,
+    controller_secret: Option<&str>,
+) -> Result<(), String> {
+    let raw = fs::read_to_string(subscription_path)
+        .map_err(|e| format!("read subscription.yaml failed: {e}"))?;
+    let merged = merge_yaml_string_with_controller(
+        &raw,
+        hints,
+        probe_address,
+        mixed_port,
+        leak_guard,
+        controller_addr,
+        controller_secret,
+    )?;
+    fs::write(runtime_path, merged).map_err(|e| format!("write runtime.yaml failed: {e}"))
+}
+
 pub fn merge_yaml_string(
     subscription_yaml: &str,
     hints: &CoexistenceHints,
     probe_address: Option<&str>,
     mixed_port: u16,
     leak_guard: &LeakGuardConfig,
+) -> Result<String, String> {
+    merge_yaml_string_with_controller(
+        subscription_yaml,
+        hints,
+        probe_address,
+        mixed_port,
+        leak_guard,
+        None,
+        None,
+    )
+}
+
+pub fn merge_yaml_string_with_controller(
+    subscription_yaml: &str,
+    hints: &CoexistenceHints,
+    probe_address: Option<&str>,
+    mixed_port: u16,
+    leak_guard: &LeakGuardConfig,
+    controller_addr: Option<&str>,
+    controller_secret: Option<&str>,
 ) -> Result<String, String> {
     let mut doc: Value =
         serde_yaml::from_str(subscription_yaml).map_err(|e| format!("invalid YAML: {e}"))?;
@@ -57,6 +101,18 @@ pub fn merge_yaml_string(
         Value::String("mixed-port".into()),
         Value::Number(mixed_port.into()),
     );
+    if let Some(addr) = controller_addr {
+        root.insert(
+            Value::String("external-controller".into()),
+            Value::String(addr.to_string()),
+        );
+    }
+    if let Some(sec) = controller_secret {
+        root.insert(
+            Value::String("secret".into()),
+            Value::String(sec.to_string()),
+        );
+    }
 
     if leak_guard.block_ipv6_leak {
         root.insert(Value::String("ipv6".into()), Value::Bool(false));
