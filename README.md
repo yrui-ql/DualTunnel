@@ -11,6 +11,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2013%2B%20%7C%20Windows%2010%2F11-007aff?style=flat-square)](https://github.com/yrui-ql/DualTunnel/releases)
 [![Framework](https://img.shields.io/badge/Built%20with-Tauri%202%20%2B%20Rust%20%2B%20React-14b38f?style=flat-square)](#架构与扩展)
 [![Privacy](https://img.shields.io/badge/Privacy-Zero%20Built--in%20Secrets-2ea043?style=flat-square)](#安全与隐私边界)
+[![Crafted](https://img.shields.io/badge/Crafted-by%20AI-735cf0?style=flat-square)](#ai-协作声明)
 [![License](https://img.shields.io/badge/License-MIT-6e7681?style=flat-square)](#license)
 
 </div>
@@ -124,6 +125,11 @@ flowchart LR
 推送语义化版本标签（如 `git tag v0.1.0 && git push origin v0.1.0`）会自动触发 `.github/workflows/build-release.yml`：
 1. 在 `macos-14` 与 `windows-latest` 并行执行隐私门禁、Vitest 单测与 `cargo test`；
 2. 构建 macOS `.dmg` 与 Windows `.exe / .msi` 并自动发布到 GitHub Releases。
+
+## AI 协作声明
+
+> [!NOTE]
+> **Built by AI** — 本项目的架构实现、前后端代码与文档主要由 AI 在人工需求定义、安全评审与交互把关下协作生成。使用前请结合自身网络与合规需求独立评估。
 
 ## License
 
