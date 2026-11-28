@@ -55,7 +55,7 @@ impl IntranetProvider for WireGuardProvider {
         let installed = Self::detect_binary().is_some();
         IntranetProviderDescriptor {
             kind: "wireguard".to_string(),
-            display_name: "WireGuard 内网隧道".to_string(),
+            display_name: "WireGuard".to_string(),
             requires_credentials: false,
             supports_group: false,
             extra_field_hints: vec![ExtraFieldHint {

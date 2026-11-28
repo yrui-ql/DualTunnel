@@ -51,7 +51,7 @@ impl IntranetProvider for OpenConnectProvider {
         let installed = Self::detect_binary().is_some();
         IntranetProviderDescriptor {
             kind: "openconnect".to_string(),
-            display_name: "OpenConnect CLI".to_string(),
+            display_name: "OpenConnect".to_string(),
             requires_credentials: true,
             supports_group: true,
             extra_field_hints: vec![],

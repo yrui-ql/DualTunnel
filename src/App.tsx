@@ -120,7 +120,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
     await bridge.setProxyMode(mode);
     setSnapshot((s) => ({ ...s, mode }));
     const label = mode === 'rule' ? '规则' : mode === 'global' ? '全局' : '直连';
-    showToast(`代理模式已切换：${label}`);
+    showToast(`外网模式：${label}`);
   };
 
   const handleToggleSysProxy = async () => {
@@ -143,7 +143,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
         isMac={isMac}
         onMinimize={() => void bridge.minimizeWindow()}
         onClose={() => void bridge.hideWindow()}
-        closeTooltip="关闭面板（收起到托盘，保持代理运行）"
+        closeTooltip="隐藏到托盘（保持后台运行）"
       />
 
       {/* Popover Header: Env Pill + [总览 | 节点] */}
@@ -161,7 +161,13 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
         >
           <span className="env-dot" />
           <span>
-            {env.kind === 'intranet' ? '公司内网' : env.kind === 'external' ? '外网环境' : '按需模式'}
+            {env.kind === 'intranet'
+              ? '已在内网'
+              : env.kind === 'external'
+                ? '外网环境'
+                : env.kind === 'offline'
+                  ? '离线'
+                  : '就绪'}
           </span>
           <span className={`env-refresh ${probing ? 'spinning' : ''}`}>
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
@@ -187,10 +193,10 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
         </div>
       </div>
 
-      {/* TAB 1: OVERVIEW (1:1 prototype.html layout) */}
+      {/* TAB 1: OVERVIEW */}
       {tab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {/* Card 1: Intranet Tunnel */}
+          {/* Card 1: Intranet */}
           <div className="card">
             <div className="intranet-head">
               <div className={`state-orb ${orbClass}`}>
@@ -200,16 +206,16 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
               </div>
               <div className="intranet-meta">
                 <div className="intranet-title">
-                  {activeProfile ? activeProfile.name : '内网隧道'}
+                  {activeProfile ? activeProfile.name : '内网'}
                 </div>
                 <div className={`intranet-sub ${tunnelState.kind === 'failed' ? 'err' : ''}`}>
                   {!activeProfile
-                    ? '未配置 · 个人机按需启用'
+                    ? '未配置 · 按需启用'
                     : tunnelState.kind === 'connected'
                       ? `已连接 · ${activeProfile.server || '已就绪'}`
                       : tunnelState.kind === 'failed'
                         ? tunnelState.reason
-                        : `未连接 · ${activeProfile.server || '未填网关'}`}
+                        : `未连接 · ${activeProfile.server || '未填服务器'}`}
                 </div>
               </div>
               {activeProfile ? (
@@ -271,12 +277,12 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
             )}
           </div>
 
-          {/* Card 2: Internet Proxy */}
+          {/* Card 2: Internet */}
           <div className="card">
             <div className="proxy-head">
               <div className="engine-title">
                 <span className="engine-dot" style={{ opacity: snapshot.isRunning ? 1 : 0.35 }} />
-                <span>代理引擎</span>
+                <span>外网</span>
               </div>
               <div className="segmented compact">
                 {(['rule', 'global', 'direct'] as ProxyMode[]).map((m) => (
@@ -330,7 +336,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
 
             <button className="node-shortcut" onClick={() => setTab('nodes')}>
               <span className="node-name">
-                {selectedNode ? selectedNode.name : '点击前往设置导入外网订阅'}
+                {selectedNode ? selectedNode.name : '前往设置添加外网订阅'}
               </span>
               {selectedNode && <span className="proto-badge">{selectedNode.protocolType}</span>}
               {selectedNode && (
@@ -354,7 +360,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
               value={activeGroup?.name ?? ''}
               onChange={(e) => setSelectedGroupName(e.target.value)}
             >
-              {snapshot.groups.length === 0 && <option value="">暂无策略组</option>}
+              {snapshot.groups.length === 0 && <option value="">暂无分组</option>}
               {snapshot.groups.map((g) => (
                 <option key={g.name} value={g.name}>
                   {g.name}
@@ -385,7 +391,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
           <div className="node-list">
             {currentNodes.length === 0 ? (
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', textAlign: 'center', paddingTop: 28 }}>
-                尚未加载节点，请点击底部「设置」配置外网订阅
+                暂无节点，请前往「设置 → 外网」添加订阅
               </div>
             ) : (
               currentNodes.map((n) => (

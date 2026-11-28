@@ -149,7 +149,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
     };
     setConfig(next);
     await bridge.saveConfig(next);
-    showToast('已新建内网 Profile');
+    showToast('已新增内网配置');
   };
 
   const handleDeleteProfile = async () => {
@@ -162,7 +162,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
     };
     setConfig(next);
     await bridge.saveConfig(next);
-    showToast('已删除内网 Profile');
+    showToast('已删除内网配置');
   };
 
   const handleSave = async () => {
@@ -213,7 +213,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
           </div>
           <div>
             <div className="settings-title">DualTunnel</div>
-            <div className="settings-subtitle">双隧道共存网络助手 · 本地 AES-256-GCM 加密</div>
+            <div className="settings-subtitle">内网与外网分流助手</div>
           </div>
         </div>
         <div className="status-badge connected">
@@ -226,13 +226,13 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
       <div className="settings-tabs">
         <div className="segmented" role="tablist">
           <button className={`seg-btn ${tab === 'internet' ? 'active' : ''}`} onClick={() => setTab('internet')}>
-            外网与订阅
+            外网
           </button>
           <button className={`seg-btn ${tab === 'intranet' ? 'active' : ''}`} onClick={() => setTab('intranet')}>
-            内网隧道
+            内网
           </button>
           <button className={`seg-btn ${tab === 'general' ? 'active' : ''}`} onClick={() => setTab('general')}>
-            通用与备份
+            通用
           </button>
         </div>
       </div>
@@ -243,10 +243,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
           <>
             <div className="s-card">
               <div className="s-card-title">
-                <span>订阅与内核</span>
-                <span style={{ fontWeight: 400, fontSize: 11, color: 'var(--text-tertiary)' }}>
-                  原始订阅只读保护
-                </span>
+                <span>订阅与端口</span>
               </div>
 
               <div className="form-row">
@@ -285,7 +282,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
               </div>
 
               <div className="kv-row">
-                <span className="kv-label">本地配置导入（Clash / mihomo YAML）</span>
+                <span className="kv-label">本地配置文件</span>
                 <button className="btn-secondary" onClick={() => yamlInputRef.current?.click()}>
                   导入 YAML…
                 </button>
@@ -299,7 +296,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                     if (!f) return;
                     try {
                       const [count] = await bridge.importSubscriptionYaml(await f.text());
-                      showToast(`已导入本地订阅（${count} 个节点）`);
+                      showToast(`已导入本地配置（${count} 个节点）`);
                     } catch (err) {
                       showToast(err instanceof Error ? err.message : '导入失败');
                     } finally {
@@ -334,10 +331,10 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
             <div className="s-card">
               <div className="s-card-title">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <span>外网防泄漏熔断（LeakGuard）</span>
+                  <span>防泄漏保护</span>
                   <InfoTip
                     id="lg-tip"
-                    text="代理失效或出口漂移到禁止区域时触发 0ms 阻断（REJECT，永不回落直连）并发送系统通知；网络恢复后自动重连。"
+                    text="外网代理断开或出口地区异常时自动阻断流量，防止回落直连暴露真实 IP；网络恢复后自动重连。"
                     activeTip={activeTip}
                     onToggle={toggleTip}
                   />
@@ -345,7 +342,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
               </div>
 
               <div className="form-row">
-                <label className="form-label">熔断策略</label>
+                <label className="form-label">保护策略</label>
                 <select
                   className="form-select"
                   value={config.internet.leakGuard.mode}
@@ -359,17 +356,17 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                     })
                   }
                 >
-                  <option value="failClosed">Fail-Closed 阻断（推荐）</option>
-                  <option value="strictKillSwitch">严格模式（崩溃时断网）</option>
+                  <option value="failClosed">异常时自动阻断（推荐）</option>
+                  <option value="strictKillSwitch">严格断网保护</option>
                   <option value="off">关闭</option>
                 </select>
               </div>
 
               <div className="form-row">
-                <label className="form-label">允许出口区域</label>
+                <label className="form-label">允许出口地区</label>
                 <input
                   className="form-input"
-                  placeholder="ISO 代码，如 JP, SG, US"
+                  placeholder="国家/地区代码，如 JP, SG, US"
                   value={config.internet.leakGuard.allowedExitCountries.join(', ')}
                   onChange={(e) =>
                     setConfig({
@@ -390,7 +387,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
               </div>
 
               <div className="form-row">
-                <label className="form-label">严控防漏域名</label>
+                <label className="form-label">重点保护域名</label>
                 <input
                   className="form-input"
                   placeholder="逗号分隔，如 openai.com, claude.ai"
@@ -418,7 +415,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
               </div>
 
               <div className="switch-row">
-                <span>禁用 IPv6 防直连侧漏</span>
+                <span>禁用 IPv6（防绕过代理）</span>
                 <button
                   type="button"
                   role="switch"
@@ -453,19 +450,19 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                   setConfig({ ...config, activeIntranetProfileId: e.target.value || null })
                 }
               >
-                {config.intranetProfiles.length === 0 && <option value="">未配置内网（点击 + 新建）</option>}
+                {config.intranetProfiles.length === 0 && <option value="">未配置内网（点击 + 新增）</option>}
                 {config.intranetProfiles.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
               </select>
-              <button className="icon-sq-btn" title="新增内网 Profile" onClick={() => void handleAddProfile()}>
+              <button className="icon-sq-btn" title="新增内网配置" onClick={() => void handleAddProfile()}>
                 +
               </button>
               <button
                 className="icon-sq-btn"
-                title="删除当前 Profile"
+                title="删除当前配置"
                 disabled={!activeProfile}
                 onClick={() => void handleDeleteProfile()}
               >
@@ -477,25 +474,24 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
               <>
                 <div className="s-card">
                   <div className="s-card-title">
-                    <span>账号与凭据</span>
-                    <span style={{ fontWeight: 400, fontSize: 11, color: 'var(--text-tertiary)' }}>
-                      零 Keychain 弹窗
-                    </span>
+                    <span>账号与密码</span>
                   </div>
 
                   <div className="form-row">
-                    <label className="form-label">Provider 类型</label>
+                    <label className="form-label">连接方式</label>
                     <select
                       className="form-select"
                       value={activeProfile.providerKind}
                       onChange={(e) => updateActiveProfile({ providerKind: e.target.value })}
                     >
-                      {providers.map((prov) => (
-                        <option key={prov.kind} value={prov.kind}>
-                          {prov.displayName}
-                          {prov.installed ? '' : '（未安装客户端）'}
-                        </option>
-                      ))}
+                      {providers
+                        .filter((prov) => prov.kind !== 'mock' || activeProfile.providerKind === 'mock')
+                        .map((prov) => (
+                          <option key={prov.kind} value={prov.kind}>
+                            {prov.displayName}
+                            {prov.installed ? '' : '（未安装客户端）'}
+                          </option>
+                        ))}
                     </select>
                   </div>
 
@@ -564,8 +560,8 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                   <div style={{ fontSize: 11, color: 'var(--text-secondary)', paddingLeft: 122 }}>
                     {secretStatus.status === 'valid'
                       ? secretStatus.daysLeft != null
-                        ? `已本地加密保存 · 剩余 ${secretStatus.daysLeft} 天`
-                        : '已保存'
+                        ? `已加密保存 · 剩余 ${secretStatus.daysLeft} 天`
+                        : '已加密保存'
                       : secretStatus.status === 'expired'
                         ? '密码已过期并自动清除，请重新输入'
                         : '当前未保存密码'}
@@ -574,11 +570,11 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
 
                 <div className="s-card">
                   <div className="s-card-title">
-                    <span>网关、环境感知与共存</span>
+                    <span>连接与分流</span>
                   </div>
 
                   <div className="form-row">
-                    <label className="form-label">VPN 网关</label>
+                    <label className="form-label">服务器地址</label>
                     <input
                       className="form-input"
                       placeholder="vpn.example.org"
@@ -601,7 +597,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                     <label className="form-label">内网 Wi-Fi</label>
                     <input
                       className="form-input"
-                      placeholder="逗号分隔 SSID"
+                      placeholder="逗号分隔 Wi-Fi 名称"
                       value={activeProfile.trustedSsids.join(', ')}
                       onChange={(e) =>
                         updateActiveProfile({
@@ -616,24 +612,24 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
 
                   <div className="form-row">
                     <label className="form-label">
-                      <span>内网探活地址</span>
+                      <span>内网检测地址</span>
                       <InfoTip
                         id="probe-tip"
-                        text="850ms 非阻塞直连 TCP 探测判断当前是否在内网，不调用任何定位或地图 API。"
+                        text="通过 850ms 快速直连探测判断当前是否已在内网，不调用定位权限。"
                         activeTip={activeTip}
                         onToggle={toggleTip}
                       />
                     </label>
                     <input
                       className="form-input"
-                      placeholder="IP:Port"
+                      placeholder="IP:端口"
                       value={activeProfile.probeAddress}
                       onChange={(e) => updateActiveProfile({ probeAddress: e.target.value })}
                     />
                   </div>
 
                   <div className="switch-row">
-                    <span>外网环境自动连接该内网</span>
+                    <span>在外网时自动连接</span>
                     <button
                       type="button"
                       role="switch"
@@ -654,14 +650,14 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                     className="disclosure-btn"
                     onClick={() => setCoexOpen((v) => !v)}
                   >
-                    <span>高级共存路由（CoexistenceHints）</span>
+                    <span>高级分流规则</span>
                     <span>{coexOpen ? '▴' : '▾'}</span>
                   </button>
 
                   {coexOpen && (
                     <>
                       <div className="form-row">
-                        <label className="form-label">网关域名</label>
+                        <label className="form-label">服务器域名</label>
                         <input
                           className="form-input"
                           value={activeProfile.coexistence.gatewayDomains.join(', ')}
@@ -718,10 +714,10 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
             <div className="s-card">
               <div className="s-card-title">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <span>整机配置导入与导出</span>
+                  <span>配置导入与导出</span>
                   <InfoTip
                     id="bk-tip"
-                    text="覆盖内网 Profile、外网代理与防泄漏规则整体。导出文件永不含密码，换机导入后按需补填即可。"
+                    text="包含内网、外网与防泄漏设置。导出文件不含密码，换机导入后补填即可。"
                     activeTip={activeTip}
                     onToggle={toggleTip}
                   />
@@ -729,7 +725,7 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
               </div>
 
               <div className="kv-row">
-                <span className="kv-label">整机配置备份（内网 + 外网 + 防泄漏）</span>
+                <span className="kv-label">导出或导入全部配置（不含密码）</span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button className="btn-secondary" onClick={() => importInputRef.current?.click()}>
                     导入…

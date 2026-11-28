@@ -14,7 +14,7 @@ export function LogsWindow({ isMac }: { isMac: boolean }) {
   const [filter, setFilter] = useState<LogFilter>('all');
   const [toast, setToast] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([
-    { time: '启动', tag: 'proxy', msg: 'DualTunnel 代理引擎已就绪（日志复制自动脱敏 IP 与 Token）' },
+    { time: '就绪', tag: 'proxy', msg: 'DualTunnel 已启动' },
   ]);
 
   const showToast = (msg: string) => {
@@ -23,13 +23,13 @@ export function LogsWindow({ isMac }: { isMac: boolean }) {
   };
 
   const filtered = filter === 'all' ? logs : logs.filter((l) => l.tag === filter);
-  const labels = { intranet: '[内网]', proxy: '[代理]', sense: '[感知]' };
+  const labels = { intranet: '[内网]', proxy: '[外网]', sense: '[检测]' };
 
   return (
     <div className="logs-shell">
       {toast && <div className="toast-hud">{toast}</div>}
       <WindowTitlebar
-        title="DualTunnel · 运行日志"
+        title="DualTunnel 日志"
         isMac={isMac}
         onMinimize={() => void bridge.minimizeWindow()}
         onClose={() => void bridge.closeCurrentWindow()}
@@ -41,8 +41,8 @@ export function LogsWindow({ isMac }: { isMac: boolean }) {
             [
               ['all', '全部'],
               ['intranet', '内网'],
-              ['proxy', '代理'],
-              ['sense', '环境感知'],
+              ['proxy', '外网'],
+              ['sense', '网络检测'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -64,7 +64,7 @@ export function LogsWindow({ isMac }: { isMac: boolean }) {
               showToast('已脱敏复制日志到剪贴板');
             }}
           >
-            脱敏复制日志
+            复制日志（自动脱敏）
           </button>
           <button className="btn-secondary" onClick={() => setLogs([])}>
             清空

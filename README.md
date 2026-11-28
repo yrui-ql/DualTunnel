@@ -4,9 +4,9 @@
 
 # DualTunnel
 
-**macOS & Windows 双隧道托盘网络助手**
+**macOS & Windows 内外网分流助手**
 
-一个轻量托盘工具，同时管好「内网 VPN」和「外网代理」——互不打架，掉线防泄 IP。
+一个轻量托盘工具，同时管好「内网」和「外网」——互不打架，掉线防泄 IP。
 
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-007aff?style=flat-square)](https://github.com/yrui-ql/DualTunnel/releases)
 [![Crafted](https://img.shields.io/badge/Crafted-by%20AI-735cf0?style=flat-square)](#声明)
@@ -58,7 +58,7 @@
 
 ## 配置与隐私
 
-- 本机配置目录可在应用内 **「设置 → 通用与备份 → 打开目录」** 直接查看和打开。
+- 本机配置目录可在应用内 **「设置 → 通用 → 打开目录」** 直接查看和打开。
 - 密码仅在本地加密保存，默认 90 天自动清除，也可选择「仅本次有效」。
 - 软件不内置任何服务器地址、账号或订阅，也不收集任何使用数据。
 

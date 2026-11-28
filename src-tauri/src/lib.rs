@@ -410,7 +410,7 @@ fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
         "logs",
         tauri::WebviewUrl::App("index.html?window=logs".into()),
     )
-    .title("DualTunnel 运行日志")
+    .title("DualTunnel 日志")
     .inner_size(740.0, 460.0)
     .min_inner_size(560.0, 360.0)
     .resizable(true)
@@ -518,13 +518,13 @@ pub fn run() {
             let _ = app.global_shortcut().register(hotkey);
 
             // Native system tray with quick-toggle left click and context menu right click
-            let show_item = MenuItem::with_id(app, "show", "打开/隐藏控制中心", true, None::<&str>)?;
-            let reset_item = MenuItem::with_id(app, "reset_proxy", "紧急重置系统代理", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出 DualTunnel", true, None::<&str>)?;
+            let show_item = MenuItem::with_id(app, "show", "显示 / 隐藏主窗口", true, None::<&str>)?;
+            let reset_item = MenuItem::with_id(app, "reset_proxy", "重置系统代理", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &reset_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::new()
-                .tooltip("DualTunnel · 双隧道网络助手")
+                .tooltip("DualTunnel · 内外网分流助手")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {

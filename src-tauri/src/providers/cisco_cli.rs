@@ -411,7 +411,7 @@ impl IntranetProvider for CiscoCliProvider {
         let installed = Self::detect_binary().is_some();
         IntranetProviderDescriptor {
             kind: "cisco-cli".to_string(),
-            display_name: "Cisco Secure Client CLI".to_string(),
+            display_name: "Cisco Secure Client".to_string(),
             requires_credentials: true,
             supports_group: true,
             extra_field_hints: vec![],

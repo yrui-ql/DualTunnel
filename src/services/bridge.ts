@@ -126,16 +126,16 @@ export const bridge = {
     return [
       {
         kind: 'cisco-cli',
-        displayName: 'Cisco Secure Client CLI',
+        displayName: 'Cisco Secure Client',
         requiresCredentials: true,
         supportsGroup: true,
         extraFieldHints: [],
         installed: false,
-        installHint: '未检测到本机 Cisco 客户端，请按需从官方/企业门户安装',
+        installHint: '未检测到本机 Cisco 客户端，请按需从官方或企业门户安装',
       },
       {
         kind: 'wireguard',
-        displayName: 'WireGuard 内网隧道',
+        displayName: 'WireGuard',
         requiresCredentials: false,
         supportsGroup: false,
         extraFieldHints: [
@@ -146,12 +146,12 @@ export const bridge = {
       },
       {
         kind: 'openconnect',
-        displayName: 'OpenConnect CLI',
+        displayName: 'OpenConnect',
         requiresCredentials: true,
         supportsGroup: true,
         extraFieldHints: [],
         installed: false,
-        installHint: '未检测到本机 openconnect，请按需安装',
+        installHint: '未检测到本机 OpenConnect，请按需安装',
       },
       {
         kind: 'mock',
