@@ -338,6 +338,52 @@ fn quit_app(app: tauri::AppHandle, state: State<'_, AppState>) {
     app.exit(0);
 }
 
+#[tauri::command]
+fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "settings",
+        tauri::WebviewUrl::App("index.html?window=settings".into()),
+    )
+    .title("DualTunnel 设置")
+    .inner_size(480.0, 620.0)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .center()
+    .build()
+    .map_err(|e| format!("open settings window failed: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("logs") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "logs",
+        tauri::WebviewUrl::App("index.html?window=logs".into()),
+    )
+    .title("DualTunnel 运行日志")
+    .inner_size(700.0, 420.0)
+    .resizable(true)
+    .decorations(false)
+    .transparent(true)
+    .center()
+    .build()
+    .map_err(|e| format!("open logs window failed: {e}"))?;
+    Ok(())
+}
+
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
@@ -499,17 +545,23 @@ pub fn run() {
             get_data_dir,
             open_data_dir,
             quit_app,
+            open_settings_window,
+            open_logs_window,
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                // Hide to system tray instead of killing active proxy tunnels
-                api.prevent_close();
-                let _ = window.hide();
+                if window.label() == "main" {
+                    // Hide main control center to tray instead of killing active proxy tunnels
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
             tauri::WindowEvent::Destroyed => {
-                let state = window.state::<AppState>();
-                state.system_proxy.restore_if_owned();
-                state.mihomo.stop();
+                if window.label() == "main" {
+                    let state = window.state::<AppState>();
+                    state.system_proxy.restore_if_owned();
+                    state.mihomo.stop();
+                }
             }
             _ => {}
         })

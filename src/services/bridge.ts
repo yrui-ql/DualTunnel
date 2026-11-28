@@ -352,6 +352,24 @@ export const bridge = {
       await callBackend<void>('quit_app');
     }
   },
+
+  async openSettingsWindow(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('open_settings_window');
+    }
+  },
+
+  async openLogsWindow(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('open_logs_window');
+    }
+  },
+
+  async closeCurrentWindow(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().close();
+  },
 };
 
 export function sendSystemNotification(title: string, body: string): void {
