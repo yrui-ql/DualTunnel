@@ -101,6 +101,12 @@ pub fn merge_yaml_string_with_controller(
         Value::String("mixed-port".into()),
         Value::Number(mixed_port.into()),
     );
+    // Strip legacy controller pipes/sockets from migrated configs (e.g. Clash Verge)
+    root.remove(&Value::String("external-controller-pipe".into()));
+    root.remove(&Value::String("external-controller-unix".into()));
+    root.remove(&Value::String("port".into()));
+    root.remove(&Value::String("socks-port".into()));
+
     if let Some(addr) = controller_addr {
         root.insert(
             Value::String("external-controller".into()),
@@ -149,7 +155,9 @@ pub fn merge_yaml_string_with_controller(
     }
 
     // 2. TUN route-exclude-address (gateway CIDRs + probe IP /32 to prevent TUN hijacking probes)
+    // Default tun.enable to false for non-elevated startup unless explicitly enabled
     let tun = ensure_mapping(root, "tun");
+    tun.insert(Value::String("enable".into()), Value::Bool(false));
     let exclude = ensure_sequence(tun, "route-exclude-address");
     for cidr in &hints.gateway_cidrs {
         push_unique_string(exclude, cidr);

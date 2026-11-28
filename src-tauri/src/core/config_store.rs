@@ -89,7 +89,7 @@ impl ConfigStore {
         let Ok(raw) = fs::read_to_string(&self.config_path) else {
             return AppConfig::fresh();
         };
-        serde_json::from_str(&raw).unwrap_or_else(|_| AppConfig::fresh())
+        serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_else(|_| AppConfig::fresh())
     }
 
     pub fn save(&self, config: &AppConfig) -> Result<(), String> {
