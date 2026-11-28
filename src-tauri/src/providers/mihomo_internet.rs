@@ -6,17 +6,74 @@ use crate::core::leak_guard::LeakGuardConfig;
 use crate::core::system_proxy::SystemProxyManager;
 use rand::Rng;
 use serde_json::Value as JsonValue;
-use std::net::TcpListener;
+use std::collections::HashMap;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 #[cfg(target_os = "windows")]
+use std::os::windows::io::AsRawHandle;
+#[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-/// Route A managed `mihomo` (Clash Meta) InternetProvider.
-/// Hosts `mihomo` directly with isolated config dir, random controller port & Bearer secret.
+#[cfg(target_os = "windows")]
+struct WinJobGuard(isize);
+
+#[cfg(target_os = "windows")]
+unsafe impl Send for WinJobGuard {}
+#[cfg(target_os = "windows")]
+unsafe impl Sync for WinJobGuard {}
+
+#[cfg(target_os = "windows")]
+impl WinJobGuard {
+    fn create_kill_on_close() -> Option<Self> {
+        use windows_sys::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                windows_sys::Win32::Foundation::CloseHandle(job);
+                return None;
+            }
+            Some(Self(job as isize))
+        }
+    }
+
+    fn assign(&self, child: &Child) {
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        unsafe {
+            let proc_handle = child.as_raw_handle();
+            let _ = AssignProcessToJobObject(self.0 as *mut _, proc_handle as *mut _);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WinJobGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows_sys::Win32::Foundation::CloseHandle(self.0 as *mut _);
+        }
+    }
+}
+
+/// Managed `mihomo` (Clash Meta) InternetProvider with anti-zombie Job Object lifecycle,
+/// port-bind verification, live OS proxy readback, and saved node restoration.
 pub struct MihomoInternetProvider {
     work_dir: PathBuf,
     system_proxy: Arc<SystemProxyManager>,
@@ -24,6 +81,8 @@ pub struct MihomoInternetProvider {
     child: Mutex<Option<Child>>,
     controller_addr: RwLock<Option<String>>,
     controller_secret: RwLock<String>,
+    #[cfg(target_os = "windows")]
+    job_guard: Option<WinJobGuard>,
 }
 
 impl MihomoInternetProvider {
@@ -35,6 +94,8 @@ impl MihomoInternetProvider {
             child: Mutex::new(None),
             controller_addr: RwLock::new(None),
             controller_secret: RwLock::new(generate_secret()),
+            #[cfg(target_os = "windows")]
+            job_guard: WinJobGuard::create_kill_on_close(),
         }
     }
 
@@ -42,6 +103,11 @@ impl MihomoInternetProvider {
         if let Ok(mut snap) = self.snapshot.write() {
             snap.mixed_port = port;
         }
+    }
+
+    pub fn is_port_listening(port: u16) -> bool {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        TcpStream::connect_timeout(&addr, Duration::from_millis(180)).is_ok()
     }
 
     fn locate_binary(&self) -> Option<PathBuf> {
@@ -53,10 +119,44 @@ impl MihomoInternetProvider {
         None
     }
 
+    /// Terminates any stale `mihomo` processes spawned from our own `work_dir/bin/` by earlier runs
+    /// so we NEVER suffer split-brain port conflicts on `mixed_port`.
+    fn reap_stale_same_path_processes(&self, bin_path: &Path) {
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let escaped = bin_path.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "Get-CimInstance Win32_Process -Filter \"Name='mihomo.exe'\" -ErrorAction SilentlyContinue | Where-Object {{ $_.ExecutablePath -eq '{escaped}' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+            );
+            let _ = Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let target = bin_path.to_string_lossy().to_string();
+            let _ = Command::new("/usr/bin/pkill")
+                .args(["-f", &target])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+
     fn base_url_and_secret(&self) -> Option<(String, String)> {
         let addr = self.controller_addr.read().ok()?.clone()?;
         let secret = self.controller_secret.read().ok()?.clone();
         Some((format!("http://{addr}"), secret))
+    }
+
+    fn local_agent() -> ureq::Agent {
+        ureq::AgentBuilder::new()
+            .try_proxy_from_env(false)
+            .build()
     }
 
     pub fn start_with_guard(
@@ -66,6 +166,25 @@ impl MihomoInternetProvider {
         leak_guard: &LeakGuardConfig,
     ) -> Result<(), String> {
         self.stop_child_only();
+
+        let Some(bin) = self.locate_binary() else {
+            if let Ok(mut snap) = self.snapshot.write() {
+                snap.is_running = false;
+            }
+            return Err("未找到内置外网代理内核 mihomo，请重新安装完整安装包".to_string());
+        };
+
+        let port = self.snapshot().mixed_port;
+        // Only run stale-process reaper when `port` is actually occupied (0ms fast path on normal startup)
+        if Self::is_port_listening(port) {
+            self.reap_stale_same_path_processes(&bin);
+            std::thread::sleep(Duration::from_millis(150));
+            if Self::is_port_listening(port) {
+                return Err(format!(
+                    "端口 :{port} 已被其他软件（如 Clash Verge）占用，请先关闭原代理软件或在设置中更换混合端口"
+                ));
+            }
+        }
 
         let mihomo_dir = self.work_dir.join("mihomo");
         std::fs::create_dir_all(&mihomo_dir).map_err(|e| e.to_string())?;
@@ -81,7 +200,6 @@ impl MihomoInternetProvider {
         }
 
         let runtime_path = mihomo_dir.join("runtime.yaml");
-        let port = self.snapshot().mixed_port;
         merge_subscription_with_controller(
             Path::new(subscription_yaml_path),
             &runtime_path,
@@ -93,50 +211,77 @@ impl MihomoInternetProvider {
             Some(&secret),
         )?;
 
-        if let Some(bin) = self.locate_binary() {
-            let mut cmd = Command::new(bin);
-            cmd.args([
-                "-d",
-                mihomo_dir.to_string_lossy().as_ref(),
-                "-f",
-                runtime_path.to_string_lossy().as_ref(),
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let mut cmd = Command::new(&bin);
+        cmd.args([
+            "-d",
+            mihomo_dir.to_string_lossy().as_ref(),
+            "-f",
+            runtime_path.to_string_lossy().as_ref(),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
 
-            #[cfg(target_os = "windows")]
-            {
-                const CREATE_NO_WINDOW: u32 = 0x08000000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
-            }
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
 
-            let child = cmd.spawn().map_err(|e| format!("spawn mihomo failed: {e}"))?;
-            if let Ok(mut guard) = self.child.lock() {
-                *guard = Some(child);
-            }
+        let child = cmd.spawn().map_err(|e| format!("启动外网内核失败: {e}"))?;
+        #[cfg(target_os = "windows")]
+        if let Some(job) = &self.job_guard {
+            job.assign(&child);
+        }
 
-            // Wait briefly for controller API readiness
-            for _ in 0..16 {
-                std::thread::sleep(Duration::from_millis(150));
-                if self.refresh_from_controller().is_ok() {
-                    break;
-                }
+        if let Ok(mut guard) = self.child.lock() {
+            *guard = Some(child);
+        }
+
+        // Wait for BOTH controller API AND actual `mixed_port` TCP listener readiness
+        let mut ready = false;
+        for _ in 0..24 {
+            std::thread::sleep(Duration::from_millis(150));
+            if self.refresh_from_controller().is_ok() && Self::is_port_listening(port) {
+                ready = true;
+                break;
             }
+        }
+
+        if !ready {
+            self.stop_child_only();
+            if let Ok(mut snap) = self.snapshot.write() {
+                snap.is_running = false;
+            }
+            return Err(format!("外网内核启动超时或未能监听端口 :{port}，请检查订阅格式或端口冲突"));
         }
 
         if let Ok(mut snap) = self.snapshot.write() {
             snap.is_running = true;
+            snap.system_proxy_enabled = self.system_proxy.is_os_proxy_pointing_to(port);
         }
         Ok(())
     }
 
+    pub fn restore_selected_nodes(&self, saved: &HashMap<String, String>) {
+        for (group, node) in saved {
+            let _ = self.select_node(group, node);
+        }
+    }
+
     pub fn refresh_from_controller(&self) -> Result<InternetSnapshot, String> {
+        let port = self.snapshot().mixed_port;
+        let os_proxy_on = self.system_proxy.is_os_proxy_pointing_to(port);
+
         let Some((base, secret)) = self.base_url_and_secret() else {
+            if let Ok(mut snap) = self.snapshot.write() {
+                snap.system_proxy_enabled = os_proxy_on;
+            }
             return Ok(self.snapshot());
         };
         let auth = format!("Bearer {secret}");
 
-        let resp: JsonValue = ureq::get(&format!("{base}/proxies"))
+        let resp: JsonValue = Self::local_agent()
+            .get(&format!("{base}/proxies"))
             .set("Authorization", &auth)
             .timeout(Duration::from_secs(3))
             .call()
@@ -210,7 +355,8 @@ impl MihomoInternetProvider {
         });
 
         if let Ok(mut snap) = self.snapshot.write() {
-            snap.is_running = true;
+            snap.is_running = Self::is_port_listening(port);
+            snap.system_proxy_enabled = os_proxy_on;
             if let Some(first) = groups.first() {
                 snap.primary_group_name = first.name.clone();
             }
@@ -227,7 +373,8 @@ impl MihomoInternetProvider {
         let url = format!(
             "{base}/group/{encoded}/delay?timeout=5000&url=https://www.gstatic.com/generate_204"
         );
-        let _ = ureq::get(&url)
+        let _ = Self::local_agent()
+            .get(&url)
             .set("Authorization", &format!("Bearer {secret}"))
             .timeout(Duration::from_secs(8))
             .call();
@@ -250,7 +397,7 @@ impl InternetProvider for MihomoInternetProvider {
     }
 
     fn display_name(&self) -> &'static str {
-        "mihomo (Clash Meta)"
+        "mihomo"
     }
 
     fn snapshot(&self) -> InternetSnapshot {
@@ -280,10 +427,12 @@ impl InternetProvider for MihomoInternetProvider {
                 ProxyMode::Global => "global",
                 ProxyMode::Direct => "direct",
             };
-            let _ = ureq::patch(&format!("{base}/configs"))
+            Self::local_agent()
+                .patch(&format!("{base}/configs"))
                 .set("Authorization", &format!("Bearer {secret}"))
                 .timeout(Duration::from_secs(3))
-                .send_json(serde_json::json!({ "mode": mode_str }));
+                .send_json(serde_json::json!({ "mode": mode_str }))
+                .map_err(|e| format!("切换分流模式失败: {e}"))?;
         }
         if let Ok(mut snap) = self.snapshot.write() {
             snap.mode = mode;
@@ -294,6 +443,9 @@ impl InternetProvider for MihomoInternetProvider {
     fn set_system_proxy(&self, enabled: bool) -> Result<(), String> {
         let port = self.snapshot().mixed_port;
         if enabled {
+            if !Self::is_port_listening(port) {
+                return Err(format!("外网内核尚未监听端口 :{port}，请先在「设置 → 外网」导入或更新订阅"));
+            }
             self.system_proxy.enable(port)?;
         } else {
             self.system_proxy.disable()?;
@@ -309,7 +461,8 @@ impl InternetProvider for MihomoInternetProvider {
             return Err("外网内核尚未运行，请先在「设置 → 外网」导入订阅".to_string());
         };
         let auth = format!("Bearer {secret}");
-        ureq::patch(&format!("{base}/configs"))
+        Self::local_agent()
+            .patch(&format!("{base}/configs"))
             .set("Authorization", &auth)
             .timeout(Duration::from_secs(4))
             .send_json(serde_json::json!({
@@ -324,9 +477,9 @@ impl InternetProvider for MihomoInternetProvider {
             .map_err(|e| format!("切换 TUN 失败（可能需要管理员权限）: {e}"))?;
 
         if enabled {
-            // Verify controller actually enabled TUN (requires elevated privileges on macOS/Windows)
             std::thread::sleep(Duration::from_millis(250));
-            if let Ok(resp) = ureq::get(&format!("{base}/configs"))
+            if let Ok(resp) = Self::local_agent()
+                .get(&format!("{base}/configs"))
                 .set("Authorization", &auth)
                 .timeout(Duration::from_secs(3))
                 .call()
@@ -338,7 +491,10 @@ impl InternetProvider for MihomoInternetProvider {
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
                     if !actual {
-                        return Err("开启 TUN 需要以管理员/root 权限运行（日常使用开启「系统代理」即可）".to_string());
+                        return Err(
+                            "开启 TUN 需要以管理员/root 权限运行（日常使用开启「系统代理」即可）"
+                                .to_string(),
+                        );
                     }
                 }
             }
@@ -353,11 +509,12 @@ impl InternetProvider for MihomoInternetProvider {
     fn select_node(&self, group: &str, node: &str) -> Result<(), String> {
         if let Some((base, secret)) = self.base_url_and_secret() {
             let encoded = urlencoding::encode(group);
-            ureq::put(&format!("{base}/proxies/{encoded}"))
+            Self::local_agent()
+                .put(&format!("{base}/proxies/{encoded}"))
                 .set("Authorization", &format!("Bearer {secret}"))
                 .timeout(Duration::from_secs(3))
                 .send_json(serde_json::json!({ "name": node }))
-                .map_err(|e| format!("switch node failed: {e}"))?;
+                .map_err(|e| format!("切换节点失败: {e}"))?;
         }
         if let Ok(mut snap) = self.snapshot.write() {
             if let Some(g) = snap.groups.iter_mut().find(|g| g.name == group) {

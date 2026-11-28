@@ -74,6 +74,7 @@ export interface InternetSettings {
   subscriptionUrl: string;
   systemProxyEnabled: boolean;
   tunEnabled: boolean;
+  selectedNodes?: Record<string, string>;
   leakGuard: LeakGuardConfig;
 }
 

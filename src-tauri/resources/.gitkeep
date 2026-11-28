@@ -1,0 +1,1 @@
+# Bundled mihomo & Geo databases are populated at build time by `node scripts/fetch_mihomo.mjs --bundle`

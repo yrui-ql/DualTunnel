@@ -66,6 +66,13 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
 
   useEffect(() => {
     void refreshAll();
+    // Re-sync as background mihomo finishes booting and initial group delay check completes
+    const t1 = window.setTimeout(() => void refreshAll(), 1000);
+    const t2 = window.setTimeout(() => void refreshAll(), 2600);
+    const t3 = window.setTimeout(() => void refreshAll(), 5200);
+    const poll = window.setInterval(() => {
+      if (!document.hidden) void refreshAll();
+    }, 6000);
     const onFocus = () => void refreshAll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') void bridge.hideWindow();
@@ -73,6 +80,10 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
     window.addEventListener('focus', onFocus);
     window.addEventListener('keydown', onKey);
     return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearInterval(poll);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('keydown', onKey);
     };
@@ -191,7 +202,11 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
                       snapshot.systemProxyEnabled || snapshot.tunEnabled ? 'active-ext' : ''
                     }`}
                   >
-                    外
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="2" y1="12" x2="22" y2="12" />
+                      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                    </svg>
                   </div>
                   <div className="peer-meta">
                     <div className="peer-title">外网</div>
@@ -227,7 +242,11 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
               {/* Aligned Current Node Row */}
               <button type="button" className="node-shortcut" onClick={() => setTab('nodes')}>
                 <span className="node-name">
-                  {selectedNode ? selectedNode.name : '前往设置添加外网订阅'}
+                  {selectedNode
+                    ? selectedNode.name
+                    : config.internet.subscriptionUrl
+                      ? '正在加载外网节点…'
+                      : '前往设置添加外网订阅'}
                 </span>
                 {selectedNode && <span className="proto-badge">{selectedNode.protocolType}</span>}
                 {selectedNode && (
@@ -243,7 +262,11 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
             <div className="card">
               <div className="peer-card-head">
                 <div className="peer-card-left">
-                  <div className={`peer-badge ${intranetBadgeClass}`}>内</div>
+                  <div className={`peer-badge ${intranetBadgeClass}`}>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    </svg>
+                  </div>
                   <div className="peer-meta">
                     <div className="peer-title">
                       {activeProfile ? activeProfile.name : '内网'}
@@ -412,25 +435,35 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
         )}
       </div>
 
-      {/* Full-Width 1:1:1:1 Symmetrical 4-Column Footer */}
-      <div className="pop-footer-grid">
+      {/* Symmetrical 14px-Aligned 4-Pill Utility Dock (No Ugly Table Grid Lines) */}
+      <div className="pop-footer-dock">
         <button
           type="button"
-          className="foot-grid-btn"
+          className="dock-pill-btn"
           onClick={() => void bridge.openSettingsWindow()}
         >
-          设置
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>设置</span>
         </button>
         <button
           type="button"
-          className="foot-grid-btn"
+          className="dock-pill-btn"
           onClick={() => void bridge.openLogsWindow()}
         >
-          日志
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="16" y1="13" x2="8" y2="13" />
+            <line x1="16" y1="17" x2="8" y2="17" />
+          </svg>
+          <span>日志</span>
         </button>
         <button
           type="button"
-          className={`foot-grid-btn ${autostart ? 'active-launch' : ''}`}
+          className={`dock-pill-btn ${autostart ? 'active-launch' : ''}`}
           onClick={async () => {
             const next = !autostart;
             await bridge.setLoginAutostart(next);
@@ -438,14 +471,23 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
             showToast(next ? '已开启开机自启' : '已关闭开机自启');
           }}
         >
-          {autostart ? '自启 · 开' : '自启'}
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
+          </svg>
+          <span>自启</span>
         </button>
         <button
           type="button"
-          className="foot-grid-btn"
+          className="dock-pill-btn danger-hover"
           onClick={() => void bridge.quitApp()}
         >
-          退出
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+          <span>退出</span>
         </button>
       </div>
     </div>

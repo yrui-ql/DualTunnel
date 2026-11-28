@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+const WIN_PROXY_BYPASS: &str = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProxyRuntimeState {
@@ -9,9 +11,7 @@ struct ProxyRuntimeState {
     mixed_port: u16,
 }
 
-/// Cross-platform system proxy manager with crash-recovery marker.
-/// - Windows: updates HKCU Internet Settings + triggers WinINet live refresh.
-/// - macOS: updates active non-Thunderbolt network services via `/usr/sbin/networksetup`.
+/// Cross-platform system proxy manager with crash-recovery marker & live OS state readback.
 pub struct SystemProxyManager {
     state_path: PathBuf,
 }
@@ -24,7 +24,6 @@ impl SystemProxyManager {
         })
     }
 
-    /// On startup, if previous process crashed while owning the system proxy, restore it cleanly.
     pub fn recover_if_dirty(&self) -> Result<bool, String> {
         let state = self.load_state();
         if state.owned_by_app {
@@ -54,6 +53,11 @@ impl SystemProxyManager {
         if self.load_state().owned_by_app {
             let _ = self.disable();
         }
+    }
+
+    /// Reads the live OS proxy settings to confirm whether OS traffic currently points to `127.0.0.1:<port>`.
+    pub fn is_os_proxy_pointing_to(&self, port: u16) -> bool {
+        query_os_proxy_pointing_to(port)
     }
 
     fn load_state(&self) -> ProxyRuntimeState {
@@ -89,6 +93,18 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
     for svc in services {
         if enable {
             let _ = Command::new("/usr/sbin/networksetup")
+                .args([
+                    "-setproxybypassdomains",
+                    svc,
+                    "127.0.0.1",
+                    "localhost",
+                    "192.168.0.0/16",
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "*.local",
+                ])
+                .status();
+            let _ = Command::new("/usr/sbin/networksetup")
                 .args(["-setwebproxy", svc, "127.0.0.1", &port_str])
                 .status();
             let _ = Command::new("/usr/sbin/networksetup")
@@ -112,29 +128,50 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn query_os_proxy_pointing_to(port: u16) -> bool {
+    use std::process::Command;
+    let Ok(out) = Command::new("/usr/sbin/networksetup")
+        .args(["-getwebproxy", "Wi-Fi"])
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.contains("Enabled: Yes") && text.contains(&format!("Port: {port}"))
+}
+
 #[cfg(target_os = "windows")]
 fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
     use windows_sys::Win32::Networking::WinInet::{
         InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
     };
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
 
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     if enable {
         let server = format!("127.0.0.1:{port}");
         let _ = Command::new("reg")
             .args(["add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         let _ = Command::new("reg")
             .args(["add", key, "/v", "ProxyServer", "/t", "REG_SZ", "/d", &server, "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        let _ = Command::new("reg")
+            .args(["add", key, "/v", "ProxyOverride", "/t", "REG_SZ", "/d", WIN_PROXY_BYPASS, "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
     } else {
         let _ = Command::new("reg")
             .args(["add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
 
-    // Notify Chrome/Edge/WinINet immediately so proxy changes take effect without restart.
     unsafe {
         InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_SETTINGS_CHANGED, std::ptr::null_mut(), 0);
         InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_REFRESH, std::ptr::null_mut(), 0);
@@ -142,7 +179,36 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn query_os_proxy_pointing_to(port: u16) -> bool {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let Ok(out) = Command::new("reg")
+        .args(["query", key])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let enabled = text
+        .lines()
+        .any(|l| l.contains("ProxyEnable") && (l.trim_end().ends_with("0x1") || l.trim_end().ends_with("1")));
+    let matches_port = text
+        .lines()
+        .any(|l| l.contains("ProxyServer") && l.contains(&format!(":{port}")));
+    enabled && matches_port
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn apply_os_proxy(_enable: bool, _port: u16) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn query_os_proxy_pointing_to(_port: u16) -> bool {
+    false
 }

@@ -15,8 +15,10 @@ dualtunnel-config.json
 .env
 .env.*
 
-# Downloaded proxy core binaries (fetch locally via scripts/fetch_mihomo.mjs)
+# Downloaded proxy core binaries & geodata (populated at build time via scripts/fetch_mihomo.mjs)
 src-tauri/binaries/
+src-tauri/resources/*
+!src-tauri/resources/.gitkeep
 Resources/bin/
 
 # Private intranet providers (keep only mod.rs & README.md in git)

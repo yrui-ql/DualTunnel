@@ -220,15 +220,15 @@ html[data-os="macos"] .logs-shell {
 }
 
 .pop-body {
-  padding: 2px 14px 12px;
+  padding: 2px 14px 8px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
 }
-.pop-body::-webkit-scrollbar { width: 5px; }
-.pop-body::-webkit-scrollbar-thumb { background: var(--border-input); border-radius: 999px; }
+.pop-body::-webkit-scrollbar { display: none; }
 
 .dual-card-stack {
   display: flex;
@@ -479,43 +479,51 @@ html[data-os="macos"] .logs-shell {
 .node-list::-webkit-scrollbar, .settings-body::-webkit-scrollbar, .log-stream::-webkit-scrollbar { width: 5px; }
 .node-list::-webkit-scrollbar-thumb, .settings-body::-webkit-scrollbar-thumb, .log-stream::-webkit-scrollbar-thumb { background: var(--border-input); border-radius: 999px; }
 
-/* Full-Width 1:1:1:1 Symmetrical Footer */
-.pop-footer-grid {
-  height: 38px;
+/* Symmetrical 14px-Aligned 4-Pill Utility Dock (Matches Top & Card Margin Grid) */
+.pop-footer-dock {
+  padding: 4px 14px 13px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-top: 1px solid var(--border-hairline);
-  background: var(--surface-popover);
+  gap: 8px;
   margin-top: auto;
   flex-shrink: 0;
-  position: relative;
-  z-index: 5;
 }
-.foot-grid-btn {
-  border: none;
-  background: transparent;
+.dock-pill-btn {
+  height: 33px;
+  border-radius: 9px;
+  border: 1px solid var(--border-card);
+  background: var(--surface-card);
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
-  font-weight: 500;
-  height: 100%;
-  display: flex;
+  font-size: 12px;
+  font-weight: 550;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.12s ease, color 0.12s ease;
+  box-shadow: var(--shadow-card);
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
 }
-.foot-grid-btn:not(:last-child) {
-  border-right: 1px solid var(--border-hairline);
-}
-.foot-grid-btn:hover {
-  background: var(--surface-control);
+.dock-pill-btn:hover {
+  background: var(--surface-card-hover);
+  border-color: var(--border-input);
   color: var(--text-primary);
 }
-.foot-grid-btn.active-launch {
+.dock-pill-btn:active {
+  transform: scale(0.97);
+}
+.dock-pill-btn.active-launch {
+  background: var(--accent-blue-soft);
+  border-color: rgba(56, 148, 255, 0.36);
   color: var(--accent-blue);
   font-weight: 600;
+}
+.dock-pill-btn.danger-hover:hover {
+  background: var(--btn-danger-soft);
+  border-color: rgba(235, 65, 62, 0.30);
+  color: var(--btn-danger-text);
 }
 
 /* Settings Window */

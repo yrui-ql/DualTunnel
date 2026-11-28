@@ -2,6 +2,7 @@ use crate::core::contracts::{IntranetProfile, ProxyMode};
 use crate::core::leak_guard::LeakGuardConfig;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -18,6 +19,8 @@ pub struct InternetSettings {
     pub system_proxy_enabled: bool,
     pub tun_enabled: bool,
     #[serde(default)]
+    pub selected_nodes: HashMap<String, String>,
+    #[serde(default)]
     pub leak_guard: LeakGuardConfig,
 }
 
@@ -30,6 +33,7 @@ impl Default for InternetSettings {
             subscription_url: String::new(),
             system_proxy_enabled: false,
             tun_enabled: false,
+            selected_nodes: HashMap::new(),
             leak_guard: LeakGuardConfig::default(),
         }
     }

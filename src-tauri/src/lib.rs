@@ -326,6 +326,10 @@ async fn select_proxy_node(
     node: String,
 ) -> Result<InternetSnapshot, String> {
     state.mihomo.select_node(&group, &node)?;
+    if let Ok(mut guard) = state.config.write() {
+        guard.internet.selected_nodes.insert(group.clone(), node.clone());
+        let _ = state.config_store.save(&guard);
+    }
     state
         .logs
         .push(LogCategory::Proxy, format!("外网切换节点：{group} → {node}"));
@@ -372,6 +376,27 @@ async fn set_proxy_mode(state: State<'_, AppState>, mode: ProxyMode) -> Result<(
 
 #[tauri::command]
 async fn set_system_proxy(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let port = state.mihomo.snapshot().mixed_port;
+    if enabled && !MihomoInternetProvider::is_port_listening(port) {
+        let sub_path = state.data_dir.join("mihomo").join("subscription.yaml");
+        if !sub_path.exists() {
+            return Err("尚未配置外网订阅，请先在「设置 → 外网」填入订阅地址并点击更新".to_string());
+        }
+        let cfg = state
+            .config
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| AppConfig::fresh());
+        state.mihomo.set_mixed_port(cfg.internet.mixed_port);
+        state.mihomo.start_with_guard(
+            &sub_path.to_string_lossy(),
+            &CoexistenceHints::default(),
+            &cfg.internet.leak_guard,
+        )?;
+        state.mihomo.restore_selected_nodes(&cfg.internet.selected_nodes);
+        let _ = state.mihomo.set_mode(cfg.internet.proxy_mode);
+    }
+
     state
         .registry
         .get_internet("mihomo")
@@ -643,8 +668,8 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("DualTunnel")
-    .inner_size(396.0, 456.0)
-    .min_inner_size(376.0, 440.0)
+    .inner_size(396.0, 470.0)
+    .min_inner_size(376.0, 452.0)
     .resizable(true)
     .center()
     .visible(true);
@@ -720,6 +745,52 @@ fn toggle_main_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Extracts bundled `mihomo(.exe)` and GeoIP/GeoSite databases from the installer's
+/// `resources` folder into `<data_dir>/` on startup so macOS & Windows work 100% standalone.
+fn bootstrap_bundled_engine(app: &tauri::AppHandle, data_dir: &PathBuf) {
+    let Ok(res_root) = app.path().resource_dir() else {
+        return;
+    };
+    let candidates = [res_root.join("resources"), res_root];
+    let bin_name = if cfg!(windows) { "mihomo.exe" } else { "mihomo" };
+    let bin_dir = data_dir.join("bin");
+    let mihomo_dir = data_dir.join("mihomo");
+    let _ = std::fs::create_dir_all(&bin_dir);
+    let _ = std::fs::create_dir_all(&mihomo_dir);
+
+    for src_dir in &candidates {
+        let src_bin = src_dir.join(bin_name);
+        if src_bin.exists() {
+            let dst_bin = bin_dir.join(bin_name);
+            let should_copy = match (std::fs::metadata(&src_bin), std::fs::metadata(&dst_bin)) {
+                (Ok(sm), Ok(dm)) => sm.len() != dm.len(),
+                (Ok(_), Err(_)) => true,
+                _ => false,
+            };
+            if should_copy {
+                let _ = std::fs::copy(&src_bin, &dst_bin);
+            }
+            #[cfg(unix)]
+            if dst_bin.exists() {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(&dst_bin) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o755);
+                    let _ = std::fs::set_permissions(&dst_bin, perms);
+                }
+            }
+        }
+
+        for geo in ["Country.mmdb", "geoip.dat", "geosite.dat"] {
+            let src_geo = src_dir.join(geo);
+            let dst_geo = mihomo_dir.join(geo);
+            if src_geo.exists() && !dst_geo.exists() {
+                let _ = std::fs::copy(&src_geo, &dst_geo);
+            }
+        }
+    }
+}
+
 pub fn run() {
     let data_dir = resolve_app_data_dir();
     let config_store = ConfigStore::new(data_dir.clone()).expect("init config store");
@@ -746,43 +817,6 @@ pub fn run() {
 
     let registry = Arc::new(crate::core::contracts::ProviderRegistry::default());
     extensions::register_all(&registry, data_dir.clone(), mihomo.clone());
-
-    let sub_path = data_dir.join("mihomo").join("subscription.yaml");
-    if initial_config.internet.enabled && sub_path.exists() {
-        let mihomo_bg = mihomo.clone();
-        let logs_bg = logs.clone();
-        let sub_str = sub_path.to_string_lossy().to_string();
-        let guard_cfg = initial_config.internet.leak_guard.clone();
-        let mode_init = initial_config.internet.proxy_mode;
-        let enable_sys_proxy = initial_config.internet.system_proxy_enabled;
-        std::thread::spawn(move || {
-            match mihomo_bg.start_with_guard(&sub_str, &CoexistenceHints::default(), &guard_cfg) {
-                Ok(()) => {
-                    let _ = mihomo_bg.set_mode(mode_init);
-                    if enable_sys_proxy {
-                        let _ = mihomo_bg.set_system_proxy(true);
-                    }
-                    let snap = mihomo_bg.snapshot();
-                    let group_count = snap.groups.len();
-                    logs_bg.push(
-                        LogCategory::Proxy,
-                        format!("外网内核已就绪（已加载 {group_count} 个分组）"),
-                    );
-                }
-                Err(err) => {
-                    logs_bg.push(
-                        LogCategory::Proxy,
-                        format!("外网内核启动异常：{err}"),
-                    );
-                }
-            }
-        });
-    } else {
-        logs.push(
-            LogCategory::Proxy,
-            "尚未导入外网订阅配置，可在「设置 → 外网」中添加",
-        );
-    }
 
     let orchestrator = CoexistenceOrchestrator::new(registry.clone(), secret_store.clone());
 
@@ -817,6 +851,57 @@ pub fn run() {
         )
         .manage(app_state)
         .setup(|app| {
+            // 1. Extract bundled mihomo & Geo databases first so fresh installs work immediately
+            let st = app.state::<AppState>();
+            bootstrap_bundled_engine(app.handle(), &st.data_dir);
+
+            // 2. Start managed mihomo in background if subscription.yaml exists
+            let init_cfg = st
+                .config
+                .read()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| AppConfig::fresh());
+            let sub_path = st.data_dir.join("mihomo").join("subscription.yaml");
+            if init_cfg.internet.enabled && sub_path.exists() {
+                let mihomo_bg = st.mihomo.clone();
+                let logs_bg = st.logs.clone();
+                let sub_str = sub_path.to_string_lossy().to_string();
+                std::thread::spawn(move || {
+                    match mihomo_bg.start_with_guard(
+                        &sub_str,
+                        &CoexistenceHints::default(),
+                        &init_cfg.internet.leak_guard,
+                    ) {
+                        Ok(()) => {
+                            mihomo_bg.restore_selected_nodes(&init_cfg.internet.selected_nodes);
+                            let _ = mihomo_bg.set_mode(init_cfg.internet.proxy_mode);
+                            if init_cfg.internet.system_proxy_enabled
+                                || mihomo_bg.snapshot().system_proxy_enabled
+                            {
+                                let _ = mihomo_bg.set_system_proxy(true);
+                            }
+                            let snap = mihomo_bg.snapshot();
+                            let primary = snap.primary_group_name.clone();
+                            logs_bg.push(
+                                LogCategory::Proxy,
+                                format!("外网内核已就绪（监听 :{}，共 {} 个分组）", snap.mixed_port, snap.groups.len()),
+                            );
+                            if !primary.is_empty() {
+                                let _ = mihomo_bg.test_group_delays(&primary);
+                            }
+                        }
+                        Err(err) => {
+                            logs_bg.push(LogCategory::Proxy, format!("外网内核启动异常：{err}"));
+                        }
+                    }
+                });
+            } else {
+                st.logs.push(
+                    LogCategory::Proxy,
+                    "尚未导入外网订阅配置，可在「设置 → 外网」中添加",
+                );
+            }
+
             build_main_window(app.handle())?;
 
             #[cfg(target_os = "macos")]

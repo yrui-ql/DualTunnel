@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const IGNORE_DIRS = new Set(['node_modules', 'dist', 'target', '.git', 'binaries', 'gen']);
+const IGNORE_DIRS = new Set(['node_modules', 'dist', 'target', '.git', 'binaries', 'gen', 'resources']);
 const FORBIDDEN_FILENAMES = new Set([
   'profiles.json',
   'subscription.yaml',
@@ -22,6 +22,9 @@ const ALLOWED_IPS = new Set([
   '223.5.5.5',
   '119.29.29.29',
   '203.0.113.0',
+  '10.0.0.0',
+  '172.16.0.0',
+  '192.168.0.0',
   '10.0.0.1',
   '10.0.0.53',
   '10.10.0.1',
@@ -57,7 +60,7 @@ function walk(dir) {
       continue;
     }
 
-    if (/\.(png|jpg|ico|icns|exe|msi|dmg|bin|woff2?|lock)$/i.test(entry.name)) continue;
+    if (/\.(png|jpg|ico|icns|exe|msi|dmg|bin|mmdb|dat|woff2?|lock)$/i.test(entry.name)) continue;
     if (rel === path.join('scripts', 'privacy_check.mjs')) continue;
 
     const text = fs.readFileSync(full, 'utf8');

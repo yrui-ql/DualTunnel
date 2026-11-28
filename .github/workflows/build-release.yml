@@ -53,6 +53,10 @@ jobs:
         run: cargo test
 
       # Only build full installers on version tags or manual dispatch to avoid junk artifacts on docs/PR pushes
+      - name: Fetch Official mihomo Core & Geo Databases for Bundle
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: node scripts/fetch_mihomo.mjs --bundle
+
       - name: Build Cross-Platform Tauri Bundle
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: pnpm tauri build
