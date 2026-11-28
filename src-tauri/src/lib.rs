@@ -643,8 +643,8 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("DualTunnel")
-    .inner_size(420.0, 490.0)
-    .min_inner_size(380.0, 450.0)
+    .inner_size(396.0, 456.0)
+    .min_inner_size(376.0, 440.0)
     .resizable(true)
     .center()
     .visible(true);

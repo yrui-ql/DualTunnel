@@ -328,6 +328,29 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
                   <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>HTTP + SOCKS5 共用</span>
                 </div>
               </div>
+
+              <div className="switch-row">
+                <span>TUN 虚拟网卡（需管理员权限）</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={config.internet.tunEnabled}
+                  className={`toggle lg ${config.internet.tunEnabled ? 'on' : ''}`}
+                  onClick={async () => {
+                    const next = !config.internet.tunEnabled;
+                    try {
+                      await bridge.setTunMode(next);
+                      setConfig({
+                        ...config,
+                        internet: { ...config.internet, tunEnabled: next },
+                      });
+                      showToast(next ? 'TUN 模式已开启' : 'TUN 模式已关闭');
+                    } catch (err) {
+                      showToast(err instanceof Error ? err.message : String(err));
+                    }
+                  }}
+                />
+              </div>
             </div>
 
             <div className="s-card">
