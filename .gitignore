@@ -1,0 +1,28 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+*.log
+
+# Runtime private data & secrets (NEVER commit)
+*.local.*
+secret-*.bin
+profiles.json
+runtime-state.json
+subscription.yaml
+runtime.yaml
+dualtunnel-config.json
+.env
+.env.*
+
+# Downloaded proxy core binaries (fetch locally via scripts/fetch_mihomo.mjs)
+src-tauri/binaries/
+Resources/bin/
+
+# Private intranet providers (keep only mod.rs & README.md in git)
+src-tauri/src/extensions/*.rs
+!src-tauri/src/extensions/mod.rs
+
+# OS artifacts
+.DS_Store
+Thumbs.db

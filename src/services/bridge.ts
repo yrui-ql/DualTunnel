@@ -1,0 +1,280 @@
+import {
+  AppConfig,
+  CONFIG_SCHEMA_VERSION,
+  createFreshConfig,
+  ExitCheckDecision,
+  ImportStrategy,
+  InternetSnapshot,
+  IntranetProviderDescriptor,
+  NetworkEnv,
+  PasswordRetention,
+  ProxyMode,
+  SecretStatus,
+  TunnelState,
+} from '../types/contracts';
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+}
+
+async function callBackend<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<T>(cmd, args);
+}
+
+// Local browser fallback state (used only during `pnpm dev` outside Tauri host; zero private data)
+let fallbackConfig: AppConfig = createFreshConfig();
+let fallbackSnapshot: InternetSnapshot = {
+  isRunning: true,
+  mode: 'rule',
+  systemProxyEnabled: false,
+  tunEnabled: false,
+  tunHelperInstalled: false,
+  mixedPort: 7897,
+  primaryGroupName: 'Proxy',
+  groups: [
+    {
+      name: 'Proxy',
+      groupType: 'Selector',
+      selected: 'Demo-HK-01',
+      nodes: [
+        { name: 'Demo-HK-01', protocolType: 'TROJAN', delayMs: 65 },
+        { name: 'Demo-SG-02', protocolType: 'VLESS', delayMs: 118 },
+        { name: 'Demo-US-03', protocolType: 'HY2', delayMs: 210 },
+      ],
+    },
+  ],
+};
+const fallbackSecrets = new Map<string, { value: string; retention: PasswordRetention }>();
+
+export const bridge = {
+  async getConfig(): Promise<AppConfig> {
+    if (isTauriRuntime()) return callBackend<AppConfig>('get_config');
+    return structuredClone(fallbackConfig);
+  },
+
+  async saveConfig(config: AppConfig): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('save_config', { config });
+      return;
+    }
+    fallbackConfig = structuredClone(config);
+  },
+
+  async exportConfigJson(includeSubscriptionUrl: boolean): Promise<string> {
+    if (isTauriRuntime()) {
+      return callBackend<string>('export_config_json', { includeSubscriptionUrl });
+    }
+    const safeInternet = {
+      ...fallbackConfig.internet,
+      subscriptionUrl: includeSubscriptionUrl ? fallbackConfig.internet.subscriptionUrl : '',
+    };
+    return JSON.stringify(
+      {
+        schemaVersion: CONFIG_SCHEMA_VERSION,
+        exportedAt: new Date().toISOString(),
+        intranetProfiles: fallbackConfig.intranetProfiles,
+        internet: safeInternet,
+      },
+      null,
+      2,
+    );
+  },
+
+  async importConfigJson(
+    rawJson: string,
+    strategy: ImportStrategy,
+  ): Promise<[AppConfig, number]> {
+    if (isTauriRuntime()) {
+      return callBackend<[AppConfig, number]>('import_config_json', { rawJson, strategy });
+    }
+    const parsed = JSON.parse(rawJson) as Partial<AppConfig>;
+    if (parsed.schemaVersion !== CONFIG_SCHEMA_VERSION || !Array.isArray(parsed.intranetProfiles)) {
+      throw new Error('无效的配置文件格式或 Schema 版本');
+    }
+    let added = 0;
+    if (strategy === 'replace') {
+      fallbackConfig.intranetProfiles = parsed.intranetProfiles;
+      fallbackConfig.activeIntranetProfileId = parsed.intranetProfiles[0]?.id ?? null;
+      added = parsed.intranetProfiles.length;
+    } else {
+      for (const p of parsed.intranetProfiles) {
+        if (!fallbackConfig.intranetProfiles.some((x) => x.id === p.id)) {
+          fallbackConfig.intranetProfiles.push(p);
+          added += 1;
+        }
+      }
+      if (!fallbackConfig.activeIntranetProfileId) {
+        fallbackConfig.activeIntranetProfileId = fallbackConfig.intranetProfiles[0]?.id ?? null;
+      }
+    }
+    if (parsed.internet) {
+      fallbackConfig.internet.mixedPort = parsed.internet.mixedPort ?? fallbackConfig.internet.mixedPort;
+      fallbackConfig.internet.proxyMode = parsed.internet.proxyMode ?? fallbackConfig.internet.proxyMode;
+    }
+    return [structuredClone(fallbackConfig), added];
+  },
+
+  async listIntranetProviders(): Promise<IntranetProviderDescriptor[]> {
+    if (isTauriRuntime()) return callBackend<IntranetProviderDescriptor[]>('list_intranet_providers');
+    return [
+      {
+        kind: 'mock',
+        displayName: 'MockIntranetProvider（内置演示）',
+        requiresCredentials: true,
+        supportsGroup: true,
+        extraFieldHints: [],
+      },
+    ];
+  },
+
+  async saveProfileSecret(
+    profileId: string,
+    secret: string,
+    retention: PasswordRetention,
+  ): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('save_profile_secret', { profileId, secret, retention });
+      return;
+    }
+    fallbackSecrets.set(profileId, { value: secret, retention });
+  },
+
+  async clearProfileSecret(profileId: string): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('clear_profile_secret', { profileId });
+      return;
+    }
+    fallbackSecrets.delete(profileId);
+  },
+
+  async getSecretStatus(profileId: string): Promise<SecretStatus> {
+    if (isTauriRuntime()) return callBackend<SecretStatus>('get_secret_status', { profileId });
+    const entry = fallbackSecrets.get(profileId);
+    if (!entry) return { status: 'missing' };
+    return {
+      status: 'valid',
+      retention: entry.retention,
+      expiresAt: null,
+      daysLeft: entry.retention === 'threeMonths' ? 90 : entry.retention === 'oneMonth' ? 30 : null,
+    };
+  },
+
+  async connectIntranet(profileId: string): Promise<TunnelState> {
+    if (isTauriRuntime()) return callBackend<TunnelState>('connect_intranet', { profileId });
+    const sec = fallbackSecrets.get(profileId)?.value;
+    if (sec === 'wrong-password') {
+      return { kind: 'failed', reason: '认证失败（模拟）· 已熔断自动重试', isAuthError: true };
+    }
+    if (!sec) {
+      return { kind: 'failed', reason: '尚未配置密码，请在设置中输入', isAuthError: false };
+    }
+    return { kind: 'connected', sinceUnix: Math.floor(Date.now() / 1000) };
+  },
+
+  async disconnectIntranet(profileId: string): Promise<TunnelState> {
+    if (isTauriRuntime()) return callBackend<TunnelState>('disconnect_intranet', { profileId });
+    return { kind: 'disconnected' };
+  },
+
+  async probeNetworkEnv(): Promise<NetworkEnv> {
+    if (isTauriRuntime()) return callBackend<NetworkEnv>('probe_network_env');
+    if (!fallbackConfig.activeIntranetProfileId) return { kind: 'unknown' };
+    return { kind: 'external' };
+  },
+
+  async getInternetSnapshot(): Promise<InternetSnapshot> {
+    if (isTauriRuntime()) return callBackend<InternetSnapshot>('get_internet_snapshot');
+    return structuredClone(fallbackSnapshot);
+  },
+
+  async setProxyMode(mode: ProxyMode): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('set_proxy_mode', { mode });
+      return;
+    }
+    fallbackSnapshot.mode = mode;
+  },
+
+  async setSystemProxy(enabled: boolean): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('set_system_proxy', { enabled });
+      return;
+    }
+    fallbackSnapshot.systemProxyEnabled = enabled;
+  },
+
+  async resetSystemProxy(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('reset_system_proxy');
+      return;
+    }
+    fallbackSnapshot.systemProxyEnabled = false;
+  },
+
+  async sanitizeLogsForExport(lines: string[]): Promise<string[]> {
+    if (isTauriRuntime()) return callBackend<string[]>('sanitize_logs_for_export', { lines });
+    return lines.map((l) =>
+      l
+        .replace(/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g, '<IP_REDACTED>')
+        .replace(/(token|password|secret)=[^&\s]+/gi, '$1=***'),
+    );
+  },
+
+  async evaluateExitIpCountry(countryCode: string): Promise<ExitCheckDecision> {
+    if (isTauriRuntime()) {
+      return callBackend<ExitCheckDecision>('evaluate_exit_ip_country', { countryCode });
+    }
+    const lg = fallbackConfig.internet.leakGuard;
+    if (lg.mode === 'off') return { decision: 'allow' };
+    const cc = countryCode.trim().toUpperCase();
+    if (!cc) return { decision: 'blockAndAlert', reason: '无法确认出口国家，防泄漏护盾已触发阻断' };
+    if (lg.blockedExitCountries.some((c) => c.trim().toUpperCase() === cc)) {
+      return { decision: 'blockAndAlert', reason: `出口 IP 漂移至禁止区域 (${cc})，已触发防泄漏阻断` };
+    }
+    if (
+      lg.allowedExitCountries.length > 0 &&
+      !lg.allowedExitCountries.some((c) => c.trim().toUpperCase() === cc)
+    ) {
+      return { decision: 'blockAndAlert', reason: `出口区域 (${cc}) 不在允许白名单内，已触发防泄漏阻断` };
+    }
+    return { decision: 'allow' };
+  },
+
+  async getDataDir(): Promise<string> {
+    if (isTauriRuntime()) return callBackend<string>('get_data_dir');
+    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+    return isMac
+      ? '~/Library/Application Support/com.dualtunnel.DualTunnel'
+      : '%LOCALAPPDATA%\\dualtunnel\\DualTunnel\\data';
+  },
+
+  async openDataDir(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('open_data_dir');
+    }
+  },
+
+  async setLoginAutostart(enabled: boolean): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('set_login_autostart', { enabled });
+    }
+  },
+};
+
+export function sendSystemNotification(title: string, body: string): void {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission === 'granted') {
+    new Notification(title, { body });
+  } else if (Notification.permission === 'default') {
+    void Notification.requestPermission().then((perm) => {
+      if (perm === 'granted') new Notification(title, { body });
+    });
+  }
+}

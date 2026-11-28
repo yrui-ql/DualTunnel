@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for DualTunnel main and settings windows",
+  "windows": ["main", "settings"],
+  "permissions": [
+    "core:default"
+  ]
+}
