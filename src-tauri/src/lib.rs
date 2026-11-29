@@ -1196,6 +1196,7 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
     .title("DualTunnel")
     .inner_size(380.0, 412.0)
     .min_inner_size(364.0, 396.0)
+    .skip_taskbar(true)
     .resizable(true)
     .center()
     .visible(true);
@@ -1204,6 +1205,18 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| format!("open main window failed: {e}"))?;
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn promote_windows_tray_icon() {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let script = r#"Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue; if ($p.ExecutablePath -like '*dualtunnel.exe') { Set-ItemProperty -Path $_.PSPath -Name IsPromoted -Value 1 -Type DWord -ErrorAction SilentlyContinue } }"#;
+    let _ = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
 }
 
 // CRITICAL: Must be `async fn` so Windows WebView2 never deadlocks on the main UI thread (wry#583)
@@ -1546,6 +1559,11 @@ pub fn run() {
             build_main_window(app.handle())?;
 
             #[cfg(target_os = "macos")]
+            {
+                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+
+            #[cfg(target_os = "macos")]
             let hotkey = "Alt+Super+V";
             #[cfg(not(target_os = "macos"))]
             let hotkey = "Ctrl+Alt+V";
@@ -1553,17 +1571,25 @@ pub fn run() {
 
             let show_item =
                 MenuItem::with_id(app, "show", "显示 / 隐藏主窗口", true, None::<&str>)?;
+            let manage_item =
+                MenuItem::with_id(app, "manage", "打开管理窗口", true, None::<&str>)?;
             let reset_item =
                 MenuItem::with_id(app, "reset_proxy", "重置系统代理", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &reset_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&show_item, &manage_item, &reset_item, &quit_item])?;
 
-            let mut tray_builder = TrayIconBuilder::new()
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .tooltip("DualTunnel · 内外网分流助手")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => toggle_main_window(app),
+                    "manage" => {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = open_manage_window(handle, Some("subs".to_string())).await;
+                        });
+                    }
                     "reset_proxy" => {
                         let st = app.state::<AppState>();
                         let _ = st.system_proxy.disable();
@@ -1598,6 +1624,9 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _tray = tray_builder.build(app)?;
+
+            #[cfg(target_os = "windows")]
+            promote_windows_tray_icon();
 
             Ok(())
         })
@@ -1671,6 +1700,13 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running DualTunnel");
+        .build(tauri::generate_context!())
+        .expect("error while building DualTunnel")
+        .run(|_app, event| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

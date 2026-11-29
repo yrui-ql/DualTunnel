@@ -412,7 +412,7 @@ export function ManageWindow({
           </button>
 
           <div className="rail-foot">
-            <div className="rail-meta">端口 :{config.internet.mixedPort} · v0.6.0</div>
+            <div className="rail-meta">端口 :{config.internet.mixedPort} · v0.6.1</div>
             <button
               type="button"
               className="rail-quit"
