@@ -222,8 +222,13 @@ impl MihomoInternetProvider {
             self.reap_stale_same_path_processes(&bin);
             std::thread::sleep(Duration::from_millis(150));
             if Self::is_port_listening(port) {
+                let err_msg = format!("端口 :{port} 已被其他软件占用");
+                if let Ok(mut snap) = self.snapshot.write() {
+                    snap.is_running = false;
+                    snap.last_error = Some(err_msg.clone());
+                }
                 return Err(format!(
-                    "端口 :{port} 已被其他软件（如 Clash Verge）占用，请先关闭原代理软件或在设置中更换混合端口"
+                    "{err_msg}（如 Clash Verge），请先关闭原代理软件或在「管理 → 通用」中更换端口"
                 ));
             }
         }
@@ -295,12 +300,14 @@ impl MihomoInternetProvider {
             self.stop_child_only();
             if let Ok(mut snap) = self.snapshot.write() {
                 snap.is_running = false;
+                snap.last_error = Some(format!("外网内核未能监听端口 :{port}"));
             }
             return Err(format!("外网内核启动超时或未能监听端口 :{port}，请检查订阅格式或端口冲突"));
         }
 
         if let Ok(mut snap) = self.snapshot.write() {
             snap.is_running = true;
+            snap.last_error = None;
             snap.system_proxy_enabled = self.system_proxy.is_os_proxy_pointing_to(port);
         }
         Ok(())

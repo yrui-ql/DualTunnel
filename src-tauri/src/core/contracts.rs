@@ -189,6 +189,8 @@ pub struct InternetSnapshot {
     pub mixed_port: u16,
     pub groups: Vec<ProxyGroup>,
     pub primary_group_name: String,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 impl Default for InternetSnapshot {
@@ -202,6 +204,7 @@ impl Default for InternetSnapshot {
             mixed_port: 7897,
             groups: Vec::new(),
             primary_group_name: "Proxy".to_string(),
+            last_error: None,
         }
     }
 }

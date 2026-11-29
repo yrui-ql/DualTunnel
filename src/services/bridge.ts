@@ -8,6 +8,7 @@ import {
   ImportStrategy,
   InternetSnapshot,
   IntranetProviderDescriptor,
+  ManageTab,
   NetworkEnv,
   PasswordRetention,
   ProxyMode,
@@ -624,16 +625,41 @@ export const bridge = {
     }
   },
 
-  async openSettingsWindow(): Promise<void> {
+  async openManageWindow(tab: ManageTab = 'subs'): Promise<void> {
     if (isTauriRuntime()) {
-      await callBackend<void>('open_settings_window');
+      await callBackend<void>('open_manage_window', { tab });
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.open(`/?window=manage&tab=${tab}`, '_blank');
     }
   },
 
+  async openSettingsWindow(): Promise<void> {
+    await this.openManageWindow('subs');
+  },
+
   async openLogsWindow(): Promise<void> {
-    if (isTauriRuntime()) {
-      await callBackend<void>('open_logs_window');
-    }
+    await this.openManageWindow('conns');
+  },
+
+  async subscribeStateChanged(cb: () => void): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen('state-changed', () => cb());
+    return unlisten;
+  },
+
+  async subscribeManageTab(cb: (tab: ManageTab) => void): Promise<() => void> {
+    if (!isTauriRuntime()) return () => {};
+    const { listen } = await import('@tauri-apps/api/event');
+    const unlisten = await listen<string>('manage-tab', (ev) => {
+      const t = ev.payload as ManageTab;
+      if (['subs', 'rules', 'intranet', 'conns', 'general'].includes(t)) {
+        cb(t);
+      }
+    });
+    return unlisten;
   },
 
   async closeCurrentWindow(): Promise<void> {

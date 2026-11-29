@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, State,
+    Emitter, Manager, State,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -86,8 +86,16 @@ fn get_config(state: State<'_, AppState>) -> AppConfig {
         .unwrap_or_else(|_| AppConfig::fresh())
 }
 
+fn notify_state_changed(app: &tauri::AppHandle) {
+    let _ = app.emit("state-changed", ());
+}
+
 #[tauri::command]
-async fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<(), String> {
+async fn save_config(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    config: AppConfig,
+) -> Result<(), String> {
     let prev = state
         .config
         .read()
@@ -125,6 +133,7 @@ async fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<()
     state
         .logs
         .push(LogCategory::Proxy, format!("设置已保存（混合端口 :{}）", config.internet.mixed_port));
+    notify_state_changed(&app);
     Ok(())
 }
 
@@ -336,6 +345,7 @@ async fn get_internet_snapshot(state: State<'_, AppState>) -> Result<InternetSna
 
 #[tauri::command]
 async fn select_proxy_node(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     group: String,
     node: String,
@@ -348,6 +358,7 @@ async fn select_proxy_node(
     state
         .logs
         .push(LogCategory::Proxy, format!("外网切换节点：{group} → {node}"));
+    notify_state_changed(&app);
     Ok(state.mihomo.snapshot())
 }
 
@@ -367,7 +378,11 @@ async fn test_proxy_group_delays(
 }
 
 #[tauri::command]
-async fn set_proxy_mode(state: State<'_, AppState>, mode: ProxyMode) -> Result<(), String> {
+async fn set_proxy_mode(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    mode: ProxyMode,
+) -> Result<(), String> {
     state
         .registry
         .get_internet("mihomo")
@@ -386,16 +401,21 @@ async fn set_proxy_mode(state: State<'_, AppState>, mode: ProxyMode) -> Result<(
     state
         .logs
         .push(LogCategory::Proxy, format!("外网分流模式切换为：{label}"));
+    notify_state_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-async fn set_system_proxy(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+async fn set_system_proxy(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
     let port = state.mihomo.snapshot().mixed_port;
     if enabled && !MihomoInternetProvider::is_port_listening(port) {
         let sub_path = state.data_dir.join("mihomo").join("subscription.yaml");
         if !sub_path.exists() {
-            return Err("尚未配置外网订阅，请先在「设置 → 外网」填入订阅地址并点击更新".to_string());
+            return Err("尚未配置外网订阅，请先在「管理 → 订阅」添加订阅".to_string());
         }
         let cfg = state
             .config
@@ -433,6 +453,7 @@ async fn set_system_proxy(state: State<'_, AppState>, enabled: bool) -> Result<(
             "系统代理已关闭".to_string()
         },
     );
+    notify_state_changed(&app);
     Ok(())
 }
 
@@ -691,6 +712,7 @@ fn refresh_subscription_by_id_inner(
 
 #[tauri::command]
 async fn add_subscription(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     name: String,
     url: String,
@@ -736,11 +758,13 @@ async fn add_subscription(
         LogCategory::Proxy,
         format!("已添加订阅「{display_name}」（{node_count} 个节点）"),
     );
+    notify_state_changed(&app);
     Ok((cfg, total))
 }
 
 #[tauri::command]
 async fn import_local_subscription(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     name: String,
     raw_yaml: String,
@@ -779,15 +803,17 @@ async fn import_local_subscription(
         LogCategory::Proxy,
         format!("已导入本地订阅「{display_name}」（{node_count} 个节点）"),
     );
+    notify_state_changed(&app);
     Ok((cfg, total))
 }
 
 #[tauri::command]
 async fn refresh_subscription(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(AppConfig, usize), String> {
-    refresh_subscription_by_id_inner(
+    let res = refresh_subscription_by_id_inner(
         &state.data_dir,
         &state.config,
         &state.config_store,
@@ -796,7 +822,11 @@ async fn refresh_subscription(
         &state.sub_refresh_busy,
         &id,
         "手动",
-    )
+    );
+    if res.is_ok() {
+        notify_state_changed(&app);
+    }
+    res
 }
 
 #[tauri::command]
@@ -956,6 +986,7 @@ async fn get_active_rules(state: State<'_, AppState>) -> Result<Vec<ActiveRuleIt
 
 #[tauri::command]
 async fn add_custom_rule(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     rule_type: String,
     payload: String,
@@ -991,11 +1022,13 @@ async fn add_custom_rule(
         LogCategory::Proxy,
         format!("已添加自定义规则：{rtype},{trimmed_payload},{act}"),
     );
+    notify_state_changed(&app);
     Ok(cfg)
 }
 
 #[tauri::command]
 async fn toggle_custom_rule(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     id: String,
     enabled: bool,
@@ -1015,11 +1048,16 @@ async fn toggle_custom_rule(
         *guard = cfg.clone();
     }
     reload_engine_for_rules(&state, &cfg);
+    notify_state_changed(&app);
     Ok(cfg)
 }
 
 #[tauri::command]
-async fn delete_custom_rule(state: State<'_, AppState>, id: String) -> Result<AppConfig, String> {
+async fn delete_custom_rule(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AppConfig, String> {
     let mut cfg = state
         .config
         .read()
@@ -1032,11 +1070,13 @@ async fn delete_custom_rule(state: State<'_, AppState>, id: String) -> Result<Ap
     }
     reload_engine_for_rules(&state, &cfg);
     state.logs.push(LogCategory::Proxy, "已删除自定义分流规则");
+    notify_state_changed(&app);
     Ok(cfg)
 }
 
 #[tauri::command]
 async fn set_china_direct_guard(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<AppConfig, String> {
@@ -1059,6 +1099,7 @@ async fn set_china_direct_guard(
             "已关闭国内常用站点直连兜底"
         },
     );
+    notify_state_changed(&app);
     Ok(cfg)
 }
 
@@ -1153,8 +1194,8 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("DualTunnel")
-    .inner_size(396.0, 444.0)
-    .min_inner_size(376.0, 424.0)
+    .inner_size(380.0, 412.0)
+    .min_inner_size(364.0, 396.0)
     .resizable(true)
     .center()
     .visible(true);
@@ -1167,54 +1208,43 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
 
 // CRITICAL: Must be `async fn` so Windows WebView2 never deadlocks on the main UI thread (wry#583)
 #[tauri::command]
-async fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("settings") {
+async fn open_manage_window(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
+    let target_tab = tab.unwrap_or_else(|| "subs".to_string());
+    if let Some(win) = app.get_webview_window("manage") {
         let _ = win.unminimize();
         let _ = win.show();
+        let _ = win.set_always_on_top(true);
         let _ = win.set_focus();
+        let _ = win.set_always_on_top(false);
+        let _ = app.emit("manage-tab", target_tab);
         return Ok(());
     }
+    let url = format!("index.html?window=manage&tab={target_tab}");
     let builder = tauri::WebviewWindowBuilder::new(
         &app,
-        "settings",
-        tauri::WebviewUrl::App("index.html?window=settings".into()),
+        "manage",
+        tauri::WebviewUrl::App(url.into()),
     )
-    .title("DualTunnel 设置")
-    .inner_size(540.0, 660.0)
-    .min_inner_size(480.0, 560.0)
+    .title("DualTunnel 管理")
+    .inner_size(760.0, 520.0)
+    .min_inner_size(680.0, 480.0)
     .resizable(true)
     .center();
 
     apply_platform_window_chrome(builder)
         .build()
-        .map_err(|e| format!("open settings window failed: {e}"))?;
+        .map_err(|e| format!("open manage window failed: {e}"))?;
     Ok(())
 }
 
-// CRITICAL: Must be `async fn` so Windows WebView2 never deadlocks on the main UI thread (wry#583)
+#[tauri::command]
+async fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
+    open_manage_window(app, Some("subs".to_string())).await
+}
+
 #[tauri::command]
 async fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("logs") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        return Ok(());
-    }
-    let builder = tauri::WebviewWindowBuilder::new(
-        &app,
-        "logs",
-        tauri::WebviewUrl::App("index.html?window=logs".into()),
-    )
-    .title("DualTunnel 日志")
-    .inner_size(740.0, 460.0)
-    .min_inner_size(560.0, 360.0)
-    .resizable(true)
-    .center();
-
-    apply_platform_window_chrome(builder)
-        .build()
-        .map_err(|e| format!("open logs window failed: {e}"))?;
-    Ok(())
+    open_manage_window(app, Some("conns".to_string())).await
 }
 
 fn show_main_window(app: &tauri::AppHandle) {
@@ -1413,6 +1443,7 @@ pub fn run() {
                 .unwrap_or_else(|_| AppConfig::fresh());
             let sub_path = st.data_dir.join("mihomo").join("subscription.yaml");
             if init_cfg.internet.enabled && sub_path.exists() {
+                let app_bg = app.handle().clone();
                 let mihomo_bg = st.mihomo.clone();
                 let sys_proxy_bg = st.system_proxy.clone();
                 let logs_bg = st.logs.clone();
@@ -1444,12 +1475,15 @@ pub fn run() {
                                 LogCategory::Proxy,
                                 format!("外网内核已就绪（监听 :{}，共 {} 个分组）", snap.mixed_port, snap.groups.len()),
                             );
+                            notify_state_changed(&app_bg);
                             if !primary.is_empty() {
                                 let _ = mihomo_bg.test_group_delays(&primary);
+                                notify_state_changed(&app_bg);
                             }
                         }
                         Err(err) => {
                             logs_bg.push(LogCategory::Proxy, format!("外网内核启动异常：{err}"));
+                            notify_state_changed(&app_bg);
                         }
                     }
                 });
@@ -1617,6 +1651,7 @@ pub fn run() {
             hide_window,
             close_window,
             quit_app,
+            open_manage_window,
             open_settings_window,
             open_logs_window,
         ])

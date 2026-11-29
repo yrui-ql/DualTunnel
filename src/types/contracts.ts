@@ -145,6 +145,8 @@ export interface ProxyGroup {
   nodes: ProxyNode[];
 }
 
+export type ManageTab = 'subs' | 'rules' | 'intranet' | 'conns' | 'general';
+
 export interface InternetSnapshot {
   isRunning: boolean;
   mode: ProxyMode;
@@ -154,6 +156,7 @@ export interface InternetSnapshot {
   mixedPort: number;
   groups: ProxyGroup[];
   primaryGroupName: string;
+  lastError?: string | null;
 }
 
 export interface IntranetProviderDescriptor {
