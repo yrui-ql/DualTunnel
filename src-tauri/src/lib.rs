@@ -28,8 +28,9 @@ use directories::ProjectDirs;
 use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, RwLock,
+    Arc, Mutex, RwLock,
 };
+use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -48,6 +49,7 @@ pub struct AppState {
     pub logs: Arc<LogStore>,
     pub config: Arc<RwLock<AppConfig>>,
     pub sub_refresh_busy: Arc<AtomicBool>,
+    pub last_shown_at: Mutex<Option<Instant>>,
 }
 
 fn resolve_app_data_dir() -> PathBuf {
@@ -1073,15 +1075,43 @@ async fn open_logs_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(st) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = st.last_shown_at.lock() {
+            *guard = Some(Instant::now());
+        }
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        // Temporarily toggle always-on-top so Windows never blocks bringing the window to foreground
+        let _ = win.set_always_on_top(true);
+        let _ = win.set_focus();
+        let _ = win.set_always_on_top(false);
+    }
+}
+
 fn toggle_main_window(app: &tauri::AppHandle) {
+    let recently_shown = app
+        .try_state::<AppState>()
+        .and_then(|st| st.last_shown_at.lock().ok().and_then(|g| *g))
+        .map(|t| t.elapsed() < Duration::from_millis(650))
+        .unwrap_or(false);
+
+    if recently_shown {
+        // Absorb the 2nd click of a tray double-click so the window never flashes and disappears
+        show_main_window(app);
+        return;
+    }
+
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
-        if visible {
+        let minimized = win.is_minimized().unwrap_or(false);
+        let focused = win.is_focused().unwrap_or(false);
+        if visible && !minimized && focused {
             let _ = win.hide();
         } else {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
+            show_main_window(app);
         }
     }
 }
@@ -1211,15 +1241,12 @@ pub fn run() {
         logs,
         config: Arc::new(RwLock::new(initial_config)),
         sub_refresh_busy: Arc::new(AtomicBool::new(false)),
+        last_shown_at: Mutex::new(None),
     };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
-            }
+            show_main_window(app);
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -1367,15 +1394,21 @@ pub fn run() {
                     }
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        show_main_window(tray.app_handle());
+                    }
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
-                    } = event
-                    {
+                    } => {
                         toggle_main_window(tray.app_handle());
                     }
+                    _ => {}
                 });
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
