@@ -23,8 +23,13 @@ impl OpenConnectProvider {
     fn detect_binary() -> Option<String> {
         #[cfg(target_os = "windows")]
         {
-            if Command::new("where").arg("openconnect.exe").output().map(|o| o.status.success()).unwrap_or(false) {
-                return Some("openconnect.exe".to_string());
+            if let Some(paths) = std::env::var_os("PATH") {
+                for dir in std::env::split_paths(&paths) {
+                    let cand = dir.join("openconnect.exe");
+                    if cand.is_file() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
+                }
             }
             None
         }

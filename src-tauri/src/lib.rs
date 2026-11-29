@@ -192,8 +192,8 @@ async fn import_config_json(
 }
 
 #[tauri::command]
-fn list_intranet_providers(state: State<'_, AppState>) -> Vec<IntranetProviderDescriptor> {
-    state.registry.list_intranet_descriptors()
+async fn list_intranet_providers(state: State<'_, AppState>) -> Result<Vec<IntranetProviderDescriptor>, String> {
+    Ok(state.registry.list_intranet_descriptors())
 }
 
 #[tauri::command]
@@ -1104,12 +1104,12 @@ async fn set_china_direct_guard(
 }
 
 #[tauri::command]
-fn get_login_autostart() -> bool {
+async fn get_login_autostart() -> bool {
     is_autostart_enabled()
 }
 
 #[tauri::command]
-fn set_login_autostart(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+async fn set_login_autostart(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     set_autostart(enabled)?;
     state.logs.push(
         LogCategory::Proxy,
@@ -1183,7 +1183,8 @@ fn apply_platform_window_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        builder.decorations(false).transparent(true)
+        // Opaque frameless window on Windows avoids WebView2 DirectComposition transparent-layer lag
+        builder.decorations(false).transparent(false)
     }
 }
 
@@ -1194,8 +1195,8 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("DualTunnel")
-    .inner_size(380.0, 412.0)
-    .min_inner_size(364.0, 396.0)
+    .inner_size(820.0, 560.0)
+    .min_inner_size(720.0, 500.0)
     .skip_taskbar(true)
     .resizable(true)
     .center()
@@ -1219,34 +1220,13 @@ fn promote_windows_tray_icon() {
         .spawn();
 }
 
-// CRITICAL: Must be `async fn` so Windows WebView2 never deadlocks on the main UI thread (wry#583)
+// Single-window architecture: never spawn a second popup window; bring main window forward & switch tab
 #[tauri::command]
 async fn open_manage_window(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
-    let target_tab = tab.unwrap_or_else(|| "subs".to_string());
-    if let Some(win) = app.get_webview_window("manage") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_always_on_top(true);
-        let _ = win.set_focus();
-        let _ = win.set_always_on_top(false);
+    show_main_window(&app);
+    if let Some(target_tab) = tab {
         let _ = app.emit("manage-tab", target_tab);
-        return Ok(());
     }
-    let url = format!("index.html?window=manage&tab={target_tab}");
-    let builder = tauri::WebviewWindowBuilder::new(
-        &app,
-        "manage",
-        tauri::WebviewUrl::App(url.into()),
-    )
-    .title("DualTunnel 管理")
-    .inner_size(760.0, 520.0)
-    .min_inner_size(680.0, 480.0)
-    .resizable(true)
-    .center();
-
-    apply_platform_window_chrome(builder)
-        .build()
-        .map_err(|e| format!("open manage window failed: {e}"))?;
     Ok(())
 }
 
@@ -1570,13 +1550,11 @@ pub fn run() {
             let _ = app.global_shortcut().register(hotkey);
 
             let show_item =
-                MenuItem::with_id(app, "show", "显示 / 隐藏主窗口", true, None::<&str>)?;
-            let manage_item =
-                MenuItem::with_id(app, "manage", "打开管理窗口", true, None::<&str>)?;
+                MenuItem::with_id(app, "show", "显示 / 隐藏 DualTunnel", true, None::<&str>)?;
             let reset_item =
                 MenuItem::with_id(app, "reset_proxy", "重置系统代理", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &manage_item, &reset_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&show_item, &reset_item, &quit_item])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .tooltip("DualTunnel · 内外网分流助手")
@@ -1584,12 +1562,6 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => toggle_main_window(app),
-                    "manage" => {
-                        let handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let _ = open_manage_window(handle, Some("subs".to_string())).await;
-                        });
-                    }
                     "reset_proxy" => {
                         let st = app.state::<AppState>();
                         let _ = st.system_proxy.disable();

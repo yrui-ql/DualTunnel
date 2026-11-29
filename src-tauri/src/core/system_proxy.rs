@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const WIN_PROXY_BYPASS: &str = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
 
@@ -16,9 +18,10 @@ struct ProxyRuntimeState {
 }
 
 /// Cross-platform system proxy manager with crash-recovery marker, lossless previous-proxy
-/// restoration, and anti-hijack detection for coexisting proxy clients.
+/// restoration, anti-hijack detection, and TTL-cached OS proxy queries (zero UI lag).
 pub struct SystemProxyManager {
     state_path: PathBuf,
+    os_cache: Mutex<Option<(Instant, bool, String)>>,
 }
 
 impl SystemProxyManager {
@@ -26,7 +29,29 @@ impl SystemProxyManager {
         fs::create_dir_all(&base_dir).map_err(|e| e.to_string())?;
         Ok(Self {
             state_path: base_dir.join("runtime-state.json"),
+            os_cache: Mutex::new(None),
         })
+    }
+
+    fn invalidate_cache(&self) {
+        if let Ok(mut g) = self.os_cache.lock() {
+            *g = None;
+        }
+    }
+
+    fn cached_os_proxy_state(&self) -> (bool, String) {
+        if let Ok(g) = self.os_cache.lock() {
+            if let Some((at, en, ref srv)) = *g {
+                if at.elapsed() < Duration::from_secs(2) {
+                    return (en, srv.clone());
+                }
+            }
+        }
+        let fresh = query_os_proxy_state();
+        if let Ok(mut g) = self.os_cache.lock() {
+            *g = Some((Instant::now(), fresh.0, fresh.1.clone()));
+        }
+        fresh
     }
 
     pub fn recover_if_dirty(&self) -> Result<bool, String> {
@@ -40,7 +65,7 @@ impl SystemProxyManager {
 
     /// Returns `Some(server)` if another proxy client (not pointing to `my_port`) currently owns OS proxy.
     pub fn is_another_proxy_active(&self, my_port: u16) -> Option<String> {
-        let (enabled, server) = query_os_proxy_state();
+        let (enabled, server) = self.cached_os_proxy_state();
         if enabled && !server.is_empty() && !server.contains(&format!(":{my_port}")) {
             Some(server)
         } else {
@@ -61,6 +86,7 @@ impl SystemProxyManager {
             }
         };
         apply_os_proxy_server(true, &format!("127.0.0.1:{mixed_port}"))?;
+        self.invalidate_cache();
         self.save_state(&ProxyRuntimeState {
             owned_by_app: true,
             mixed_port,
@@ -76,6 +102,7 @@ impl SystemProxyManager {
         } else {
             apply_os_proxy_server(false, "")?;
         }
+        self.invalidate_cache();
         self.save_state(&ProxyRuntimeState {
             owned_by_app: false,
             mixed_port: 0,
@@ -90,9 +117,9 @@ impl SystemProxyManager {
         }
     }
 
-    /// Reads the live OS proxy settings to confirm whether OS traffic currently points to `127.0.0.1:<port>`.
+    /// Reads OS proxy settings (2s cached) to confirm whether OS traffic points to `127.0.0.1:<port>`.
     pub fn is_os_proxy_pointing_to(&self, port: u16) -> bool {
-        let (enabled, server) = query_os_proxy_state();
+        let (enabled, server) = self.cached_os_proxy_state();
         enabled && server.contains(&format!(":{port}"))
     }
 

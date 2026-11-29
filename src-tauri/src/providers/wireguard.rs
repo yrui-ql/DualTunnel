@@ -27,8 +27,13 @@ impl WireGuardProvider {
             if std::path::Path::new(default_path).exists() {
                 return Some(default_path.to_string());
             }
-            if Command::new("where").arg("wireguard.exe").output().map(|o| o.status.success()).unwrap_or(false) {
-                return Some("wireguard.exe".to_string());
+            if let Some(paths) = std::env::var_os("PATH") {
+                for dir in std::env::split_paths(&paths) {
+                    let cand = dir.join("wireguard.exe");
+                    if cand.is_file() {
+                        return Some(cand.to_string_lossy().to_string());
+                    }
+                }
             }
             None
         }
