@@ -57,6 +57,11 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
   const [includeSubOnExport, setIncludeSubOnExport] = useState(false);
   const [autostart, setAutostart] = useState(false);
   const [pullingSub, setPullingSub] = useState(false);
+  const [busySubId, setBusySubId] = useState<string | null>(null);
+  const [showAddSub, setShowAddSub] = useState(false);
+  const [newSubName, setNewSubName] = useState('');
+  const [newSubUrl, setNewSubUrl] = useState('');
+  const [newSubInterval, setNewSubInterval] = useState(24);
   const [activeTip, setActiveTip] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -245,68 +250,228 @@ export function SettingsWindow({ isMac }: { isMac: boolean }) {
           <>
             <div className="s-card">
               <div className="s-card-title">
-                <span>订阅与端口</span>
-              </div>
-
-              <div className="form-row">
-                <label className="form-label">订阅地址</label>
-                <div className="inline-action">
-                  <input
-                    className="form-input"
-                    placeholder="https://..."
-                    value={config.internet.subscriptionUrl}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        internet: { ...config.internet, subscriptionUrl: e.target.value },
-                      })
-                    }
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span>订阅管理</span>
+                  <InfoTip
+                    id="sub-tip"
+                    text="支持同时启用多个订阅（自动合并节点并去重），可按订阅分别设置定时自动更新周期。"
+                    activeTip={activeTip}
+                    onToggle={toggleTip}
                   />
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
                   <button
-                    className="btn-secondary"
-                    style={{ flexShrink: 0 }}
-                    disabled={pullingSub}
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    onClick={() => setShowAddSub((v) => !v)}
+                  >
+                    {showAddSub ? '收起' : '+ 添加'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    onClick={() => yamlInputRef.current?.click()}
+                  >
+                    导入 YAML
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-xs"
+                    disabled={pullingSub || config.internet.subscriptions.length === 0}
                     onClick={async () => {
                       setPullingSub(true);
                       try {
-                        const [count] = await bridge.pullSubscriptionUrl(config.internet.subscriptionUrl);
-                        showToast(`订阅更新成功（共 ${count} 个节点）`);
+                        const [nextCfg, updated] = await bridge.refreshAllSubscriptions();
+                        setConfig(nextCfg);
+                        showToast(`已更新 ${updated} 个订阅`);
                       } catch (err) {
-                        showToast(err instanceof Error ? err.message : '拉取订阅失败');
+                        showToast(err instanceof Error ? err.message : String(err));
                       } finally {
                         setPullingSub(false);
                       }
                     }}
                   >
-                    {pullingSub ? '更新中…' : '更新'}
+                    {pullingSub ? '更新中…' : '全部更新'}
                   </button>
                 </div>
               </div>
 
-              <div className="kv-row">
-                <span className="kv-label">本地配置文件</span>
-                <button className="btn-secondary" onClick={() => yamlInputRef.current?.click()}>
-                  导入 YAML…
-                </button>
-                <input
-                  ref={yamlInputRef}
-                  type="file"
-                  accept=".yaml,.yml,text/yaml"
-                  style={{ display: 'none' }}
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    try {
-                      const [count] = await bridge.importSubscriptionYaml(await f.text());
-                      showToast(`已导入本地配置（${count} 个节点）`);
-                    } catch (err) {
-                      showToast(err instanceof Error ? err.message : '导入失败');
-                    } finally {
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </div>
+              <input
+                ref={yamlInputRef}
+                type="file"
+                accept=".yaml,.yml,text/yaml"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    const baseName = f.name.replace(/\.(ya?ml)$/i, '');
+                    const [nextCfg, total] = await bridge.importLocalSubscription(
+                      baseName,
+                      await f.text(),
+                    );
+                    setConfig(nextCfg);
+                    showToast(`已导入「${baseName}」（当前共 ${total} 个节点）`);
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    e.target.value = '';
+                  }
+                }}
+              />
+
+              {(showAddSub || config.internet.subscriptions.length === 0) && (
+                <div className="sub-add-box">
+                  <div className="form-row">
+                    <label className="form-label">订阅名称</label>
+                    <input
+                      className="form-input"
+                      placeholder="例如：主订阅 / 备用线路"
+                      value={newSubName}
+                      onChange={(e) => setNewSubName(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label className="form-label">订阅地址</label>
+                    <input
+                      className="form-input"
+                      placeholder="https://..."
+                      value={newSubUrl}
+                      onChange={(e) => setNewSubUrl(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label className="form-label">自动更新</label>
+                    <div className="inline-action">
+                      <select
+                        className="form-select"
+                        style={{ flex: 1 }}
+                        value={newSubInterval}
+                        onChange={(e) => setNewSubInterval(Number(e.target.value))}
+                      >
+                        <option value={24}>每 24 小时</option>
+                        <option value={12}>每 12 小时</option>
+                        <option value={72}>每 3 天</option>
+                        <option value={0}>仅手动更新</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={pullingSub || !newSubUrl.trim()}
+                        onClick={async () => {
+                          setPullingSub(true);
+                          try {
+                            const [nextCfg, total] = await bridge.addSubscription(
+                              newSubName.trim(),
+                              newSubUrl.trim(),
+                              newSubInterval,
+                            );
+                            setConfig(nextCfg);
+                            setNewSubName('');
+                            setNewSubUrl('');
+                            setShowAddSub(false);
+                            showToast(`订阅添加成功（当前共 ${total} 个节点）`);
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setPullingSub(false);
+                          }
+                        }}
+                      >
+                        {pullingSub ? '拉取中…' : '拉取并添加'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {config.internet.subscriptions.length > 0 && (
+                <div className="sub-list">
+                  {config.internet.subscriptions.map((sub) => {
+                    const updatedStr = sub.lastUpdatedUnix
+                      ? new Date(sub.lastUpdatedUnix * 1000).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : '未更新';
+                    return (
+                      <div key={sub.id} className={`sub-row ${sub.enabled ? '' : 'disabled'}`}>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-label={`启用或停用 ${sub.name}`}
+                          aria-checked={sub.enabled}
+                          className={`toggle ${sub.enabled ? 'on' : ''}`}
+                          onClick={async () => {
+                            try {
+                              setConfig(await bridge.toggleSubscription(sub.id, !sub.enabled));
+                              showToast(`${sub.name} 已${!sub.enabled ? '启用' : '停用'}`);
+                            } catch (err) {
+                              showToast(err instanceof Error ? err.message : String(err));
+                            }
+                          }}
+                        />
+                        <div className="sub-info">
+                          <div className="sub-name">{sub.name}</div>
+                          <div className="sub-meta">
+                            {sub.nodeCount} 节点 · {sub.kind === 'local' ? '本地' : `更新于 ${updatedStr}`}
+                          </div>
+                        </div>
+                        {sub.kind === 'remote' && (
+                          <select
+                            className="form-select sub-sched"
+                            aria-label="自动更新周期"
+                            value={sub.updateIntervalHours}
+                            onChange={async (e) => {
+                              const hrs = Number(e.target.value);
+                              setConfig(await bridge.updateSubscriptionSchedule(sub.id, hrs));
+                              showToast(hrs > 0 ? `已设为每 ${hrs} 小时自动更新` : '已改为手动更新');
+                            }}
+                          >
+                            <option value={0}>手动</option>
+                            <option value={12}>12h</option>
+                            <option value={24}>24h</option>
+                            <option value={72}>72h</option>
+                          </select>
+                        )}
+                        {sub.kind === 'remote' && (
+                          <button
+                            type="button"
+                            className="btn-secondary btn-xs"
+                            disabled={busySubId === sub.id}
+                            onClick={async () => {
+                              setBusySubId(sub.id);
+                              try {
+                                const [nextCfg, total] = await bridge.refreshSubscription(sub.id);
+                                setConfig(nextCfg);
+                                showToast(`「${sub.name}」已更新（共 ${total} 节点）`);
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setBusySubId(null);
+                              }
+                            }}
+                          >
+                            {busySubId === sub.id ? '…' : '更新'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="sub-del-btn"
+                          title="删除订阅"
+                          aria-label={`删除 ${sub.name}`}
+                          onClick={async () => {
+                            setConfig(await bridge.deleteSubscription(sub.id));
+                            showToast(`已删除「${sub.name}」`);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="hairline" />
 

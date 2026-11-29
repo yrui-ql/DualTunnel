@@ -16,13 +16,20 @@ use crate::core::log_store::{LogCategory, LogStore, RuntimeLogEntry};
 use crate::core::network_sense::sense_network;
 use crate::core::orchestrator::CoexistenceOrchestrator;
 use crate::core::secret_store::{SecretStatus, SecretStore};
-use crate::core::subscription_store::{atomic_update_subscription, rollback_subscription};
+use crate::core::subscription_store::{
+    atomic_update_subscription, compile_enabled_subscriptions, delete_profile_yaml,
+    rollback_subscription, save_profile_yaml, validate_subscription_yaml, SubscriptionKind,
+    SubscriptionProfile,
+};
 use crate::core::system_proxy::SystemProxyManager;
-use crate::providers::mihomo_internet::MihomoInternetProvider;
+use crate::providers::mihomo_internet::{ConnectionsSnapshot, MihomoInternetProvider};
 use chrono::Utc;
 use directories::ProjectDirs;
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, RwLock,
+};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -39,7 +46,8 @@ pub struct AppState {
     pub registry: Arc<crate::core::contracts::ProviderRegistry>,
     pub orchestrator: CoexistenceOrchestrator,
     pub logs: Arc<LogStore>,
-    pub config: RwLock<AppConfig>,
+    pub config: Arc<RwLock<AppConfig>>,
+    pub sub_refresh_busy: Arc<AtomicBool>,
 }
 
 fn resolve_app_data_dir() -> PathBuf {
@@ -577,6 +585,339 @@ fn rollback_subscription_yaml(state: State<'_, AppState>) -> Result<String, Stri
     Ok(path.to_string_lossy().to_string())
 }
 
+fn fetch_remote_subscription_text(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("订阅地址不能为空".to_string());
+    }
+    let resp = ureq::get(trimmed)
+        .set("User-Agent", "clash-verge/v2.0.0 mihomo/1.19.34")
+        .timeout(std::time::Duration::from_secs(18))
+        .call()
+        .map_err(|e| format!("拉取订阅失败: {e}"))?;
+    resp.into_string()
+        .map_err(|e| format!("读取订阅响应失败: {e}"))
+}
+
+fn recompile_and_reload_engine(
+    data_dir: &PathBuf,
+    cfg: &AppConfig,
+    mihomo: &Arc<MihomoInternetProvider>,
+    logs: &Arc<LogStore>,
+) -> Result<usize, String> {
+    let mihomo_dir = data_dir.join("mihomo");
+    let total_nodes = compile_enabled_subscriptions(&mihomo_dir, &cfg.internet.subscriptions)?;
+    mihomo.set_mixed_port(cfg.internet.mixed_port);
+    let sub_path = mihomo_dir.join("subscription.yaml");
+    mihomo.start_with_guard(
+        &sub_path.to_string_lossy(),
+        &CoexistenceHints::default(),
+        &cfg.internet.leak_guard,
+    )?;
+    mihomo.restore_selected_nodes(&cfg.internet.selected_nodes);
+    let _ = mihomo.set_mode(cfg.internet.proxy_mode);
+    if cfg.internet.system_proxy_enabled || mihomo.snapshot().system_proxy_enabled {
+        let _ = mihomo.set_system_proxy(true);
+    }
+    logs.push(
+        LogCategory::Proxy,
+        format!("已合并启用订阅并重载内核（共 {total_nodes} 个节点）"),
+    );
+    Ok(total_nodes)
+}
+
+fn refresh_subscription_by_id_inner(
+    data_dir: &PathBuf,
+    config_lock: &Arc<RwLock<AppConfig>>,
+    config_store: &ConfigStore,
+    mihomo: &Arc<MihomoInternetProvider>,
+    logs: &Arc<LogStore>,
+    busy: &Arc<AtomicBool>,
+    id: &str,
+    trigger_label: &str,
+) -> Result<(AppConfig, usize), String> {
+    if busy.swap(true, Ordering::SeqCst) {
+        return Err("已有订阅正在更新，请稍候".to_string());
+    }
+    let result = (|| {
+        let mut cfg = config_lock
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| AppConfig::fresh());
+        let Some(idx) = cfg.internet.subscriptions.iter().position(|s| s.id == id) else {
+            return Err("未找到指定订阅".to_string());
+        };
+        let sub = cfg.internet.subscriptions[idx].clone();
+        if sub.kind != SubscriptionKind::Remote || sub.url.trim().is_empty() {
+            return Err("本地订阅不支持远程拉取更新".to_string());
+        }
+
+        logs.push(
+            LogCategory::Proxy,
+            format!("正在{trigger_label}更新订阅：{}…", sub.name),
+        );
+        let body = fetch_remote_subscription_text(&sub.url)?;
+        let mihomo_dir = data_dir.join("mihomo");
+        let node_count = save_profile_yaml(&mihomo_dir, &sub.id, &body)?;
+
+        cfg.internet.subscriptions[idx].node_count = node_count;
+        cfg.internet.subscriptions[idx].last_updated_unix = Some(Utc::now().timestamp());
+        config_store.save(&cfg)?;
+        if let Ok(mut guard) = config_lock.write() {
+            *guard = cfg.clone();
+        }
+
+        let total = if cfg.internet.subscriptions[idx].enabled {
+            recompile_and_reload_engine(data_dir, &cfg, mihomo, logs)?
+        } else {
+            node_count
+        };
+        Ok((cfg, total))
+    })();
+    busy.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+async fn add_subscription(
+    state: State<'_, AppState>,
+    name: String,
+    url: String,
+    update_interval_hours: u32,
+) -> Result<(AppConfig, usize), String> {
+    let trimmed_url = url.trim().to_string();
+    let body = fetch_remote_subscription_text(&trimmed_url)?;
+    let id = format!("sub-{}", Utc::now().timestamp_millis());
+    let display_name = if name.trim().is_empty() {
+        format!("订阅 {}", Utc::now().format("%m-%d"))
+    } else {
+        name.trim().to_string()
+    };
+
+    let mihomo_dir = state.data_dir.join("mihomo");
+    let node_count = save_profile_yaml(&mihomo_dir, &id, &body)?;
+
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    cfg.internet.subscriptions.push(SubscriptionProfile {
+        id,
+        name: display_name.clone(),
+        url: trimmed_url.clone(),
+        kind: SubscriptionKind::Remote,
+        enabled: true,
+        update_interval_hours,
+        last_updated_unix: Some(Utc::now().timestamp()),
+        node_count,
+    });
+    if cfg.internet.subscription_url.is_empty() {
+        cfg.internet.subscription_url = trimmed_url;
+    }
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+
+    let total = recompile_and_reload_engine(&state.data_dir, &cfg, &state.mihomo, &state.logs)?;
+    state.logs.push(
+        LogCategory::Proxy,
+        format!("已添加订阅「{display_name}」（{node_count} 个节点）"),
+    );
+    Ok((cfg, total))
+}
+
+#[tauri::command]
+async fn import_local_subscription(
+    state: State<'_, AppState>,
+    name: String,
+    raw_yaml: String,
+) -> Result<(AppConfig, usize), String> {
+    let id = format!("local-{}", Utc::now().timestamp_millis());
+    let display_name = if name.trim().is_empty() {
+        "本地配置".to_string()
+    } else {
+        name.trim().to_string()
+    };
+    let mihomo_dir = state.data_dir.join("mihomo");
+    let node_count = save_profile_yaml(&mihomo_dir, &id, &raw_yaml)?;
+
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    cfg.internet.subscriptions.push(SubscriptionProfile {
+        id,
+        name: display_name.clone(),
+        url: String::new(),
+        kind: SubscriptionKind::Local,
+        enabled: true,
+        update_interval_hours: 0,
+        last_updated_unix: Some(Utc::now().timestamp()),
+        node_count,
+    });
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+
+    let total = recompile_and_reload_engine(&state.data_dir, &cfg, &state.mihomo, &state.logs)?;
+    state.logs.push(
+        LogCategory::Proxy,
+        format!("已导入本地订阅「{display_name}」（{node_count} 个节点）"),
+    );
+    Ok((cfg, total))
+}
+
+#[tauri::command]
+async fn refresh_subscription(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(AppConfig, usize), String> {
+    refresh_subscription_by_id_inner(
+        &state.data_dir,
+        &state.config,
+        &state.config_store,
+        &state.mihomo,
+        &state.logs,
+        &state.sub_refresh_busy,
+        &id,
+        "手动",
+    )
+}
+
+#[tauri::command]
+async fn refresh_all_subscriptions(
+    state: State<'_, AppState>,
+) -> Result<(AppConfig, usize), String> {
+    let remote_ids: Vec<String> = state
+        .config
+        .read()
+        .map(|g| {
+            g.internet
+                .subscriptions
+                .iter()
+                .filter(|s| s.enabled && s.kind == SubscriptionKind::Remote && !s.url.trim().is_empty())
+                .map(|s| s.id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if remote_ids.is_empty() {
+        return Err("没有可更新的远程订阅".to_string());
+    }
+
+    let mut updated_ok = 0usize;
+    let mut last_err: Option<String> = None;
+    for id in remote_ids {
+        match refresh_subscription_by_id_inner(
+            &state.data_dir,
+            &state.config,
+            &state.config_store,
+            &state.mihomo,
+            &state.logs,
+            &state.sub_refresh_busy,
+            &id,
+            "批量",
+        ) {
+            Ok(_) => updated_ok += 1,
+            Err(err) => last_err = Some(err),
+        }
+    }
+
+    let cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    if updated_ok == 0 {
+        return Err(last_err.unwrap_or_else(|| "全部订阅更新失败".to_string()));
+    }
+    Ok((cfg, updated_ok))
+}
+
+#[tauri::command]
+async fn toggle_subscription(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<AppConfig, String> {
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    if let Some(sub) = cfg.internet.subscriptions.iter_mut().find(|s| s.id == id) {
+        sub.enabled = enabled;
+    } else {
+        return Err("未找到指定订阅".to_string());
+    }
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+    if cfg.internet.subscriptions.iter().any(|s| s.enabled) {
+        let _ = recompile_and_reload_engine(&state.data_dir, &cfg, &state.mihomo, &state.logs);
+    }
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn update_subscription_schedule(
+    state: State<'_, AppState>,
+    id: String,
+    update_interval_hours: u32,
+) -> Result<AppConfig, String> {
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    if let Some(sub) = cfg.internet.subscriptions.iter_mut().find(|s| s.id == id) {
+        sub.update_interval_hours = update_interval_hours;
+    } else {
+        return Err("未找到指定订阅".to_string());
+    }
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn delete_subscription(state: State<'_, AppState>, id: String) -> Result<AppConfig, String> {
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    cfg.internet.subscriptions.retain(|s| s.id != id);
+    delete_profile_yaml(&state.data_dir.join("mihomo"), &id);
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+    if cfg.internet.subscriptions.iter().any(|s| s.enabled) {
+        let _ = recompile_and_reload_engine(&state.data_dir, &cfg, &state.mihomo, &state.logs);
+    }
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn get_connections(state: State<'_, AppState>) -> Result<ConnectionsSnapshot, String> {
+    state.mihomo.get_connections()
+}
+
+#[tauri::command]
+async fn close_all_connections(state: State<'_, AppState>) -> Result<(), String> {
+    state.mihomo.close_all_connections()?;
+    state.logs.push(LogCategory::Proxy, "已断开全部活跃外网连接");
+    Ok(())
+}
+
 #[tauri::command]
 fn get_login_autostart() -> bool {
     is_autostart_enabled()
@@ -791,6 +1132,44 @@ fn bootstrap_bundled_engine(app: &tauri::AppHandle, data_dir: &PathBuf) {
     }
 }
 
+fn migrate_legacy_subscription_if_needed(
+    cfg: &mut AppConfig,
+    data_dir: &PathBuf,
+    config_store: &ConfigStore,
+) {
+    if !cfg.internet.subscriptions.is_empty() {
+        return;
+    }
+    let mihomo_dir = data_dir.join("mihomo");
+    let sub_path = mihomo_dir.join("subscription.yaml");
+    if !sub_path.exists() {
+        return;
+    }
+    if let Ok(raw) = std::fs::read_to_string(&sub_path) {
+        if let Ok(node_count) = validate_subscription_yaml(&raw) {
+            let id = "sub-default".to_string();
+            if save_profile_yaml(&mihomo_dir, &id, &raw).is_ok() {
+                let is_remote = !cfg.internet.subscription_url.trim().is_empty();
+                cfg.internet.subscriptions.push(SubscriptionProfile {
+                    id,
+                    name: "默认订阅".to_string(),
+                    url: cfg.internet.subscription_url.clone(),
+                    kind: if is_remote {
+                        SubscriptionKind::Remote
+                    } else {
+                        SubscriptionKind::Local
+                    },
+                    enabled: true,
+                    update_interval_hours: if is_remote { 24 } else { 0 },
+                    last_updated_unix: Some(Utc::now().timestamp()),
+                    node_count,
+                });
+                let _ = config_store.save(cfg);
+            }
+        }
+    }
+}
+
 pub fn run() {
     let data_dir = resolve_app_data_dir();
     let config_store = ConfigStore::new(data_dir.clone()).expect("init config store");
@@ -799,7 +1178,8 @@ pub fn run() {
         Arc::new(SystemProxyManager::new(data_dir.clone()).expect("init system proxy"));
     let logs = Arc::new(LogStore::new());
 
-    let initial_config = config_store.load();
+    let mut initial_config = config_store.load();
+    migrate_legacy_subscription_if_needed(&mut initial_config, &data_dir, &config_store);
     logs.push(
         LogCategory::Proxy,
         format!("DualTunnel 已启动（本机端口 :{}）", initial_config.internet.mixed_port),
@@ -829,7 +1209,8 @@ pub fn run() {
         registry: registry.clone(),
         orchestrator,
         logs,
-        config: RwLock::new(initial_config),
+        config: Arc::new(RwLock::new(initial_config)),
+        sub_refresh_busy: Arc::new(AtomicBool::new(false)),
     };
 
     tauri::Builder::default()
@@ -900,6 +1281,55 @@ pub fn run() {
                     LogCategory::Proxy,
                     "尚未导入外网订阅配置，可在「设置 → 外网」中添加",
                 );
+            }
+
+            // 3. Background periodic subscription auto-update scheduler (60s tick, concurrency-guarded)
+            {
+                let data_dir_s = st.data_dir.clone();
+                let cfg_s = st.config.clone();
+                let mihomo_s = st.mihomo.clone();
+                let logs_s = st.logs.clone();
+                let busy_s = st.sub_refresh_busy.clone();
+                std::thread::spawn(move || {
+                    let Ok(store_s) = ConfigStore::new(data_dir_s.clone()) else {
+                        return;
+                    };
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(60));
+                        let now = Utc::now().timestamp();
+                        let due_ids: Vec<String> = cfg_s
+                            .read()
+                            .map(|g| {
+                                g.internet
+                                    .subscriptions
+                                    .iter()
+                                    .filter(|s| {
+                                        s.enabled
+                                            && s.kind == SubscriptionKind::Remote
+                                            && s.update_interval_hours > 0
+                                            && !s.url.trim().is_empty()
+                                            && now - s.last_updated_unix.unwrap_or(0)
+                                                >= (s.update_interval_hours as i64) * 3600
+                                    })
+                                    .map(|s| s.id.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+
+                        for id in due_ids {
+                            let _ = refresh_subscription_by_id_inner(
+                                &data_dir_s,
+                                &cfg_s,
+                                &store_s,
+                                &mihomo_s,
+                                &logs_s,
+                                &busy_s,
+                                &id,
+                                "定时",
+                            );
+                        }
+                    }
+                });
             }
 
             build_main_window(app.handle())?;
@@ -982,6 +1412,15 @@ pub fn run() {
             update_subscription_yaml,
             pull_subscription_url,
             rollback_subscription_yaml,
+            add_subscription,
+            import_local_subscription,
+            refresh_subscription,
+            refresh_all_subscriptions,
+            toggle_subscription,
+            update_subscription_schedule,
+            delete_subscription,
+            get_connections,
+            close_all_connections,
             get_login_autostart,
             set_login_autostart,
             get_data_dir,

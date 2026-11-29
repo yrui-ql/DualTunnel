@@ -67,15 +67,45 @@ export interface IntranetProfile {
   enabled: boolean;
 }
 
+export type SubscriptionKind = 'remote' | 'local';
+
+export interface SubscriptionProfile {
+  id: string;
+  name: string;
+  url: string;
+  kind: SubscriptionKind;
+  enabled: boolean;
+  updateIntervalHours: number;
+  lastUpdatedUnix: number | null;
+  nodeCount: number;
+}
+
 export interface InternetSettings {
   enabled: boolean;
   mixedPort: number;
   proxyMode: ProxyMode;
   subscriptionUrl: string;
+  subscriptions: SubscriptionProfile[];
   systemProxyEnabled: boolean;
   tunEnabled: boolean;
   selectedNodes?: Record<string, string>;
   leakGuard: LeakGuardConfig;
+}
+
+export interface ActiveConnectionItem {
+  id: string;
+  host: string;
+  network: string;
+  rule: string;
+  chain: string;
+  upload: number;
+  download: number;
+}
+
+export interface ConnectionsSnapshot {
+  downloadTotal: number;
+  uploadTotal: number;
+  connections: ActiveConnectionItem[];
 }
 
 export interface AppConfig {
@@ -149,6 +179,7 @@ export function createFreshConfig(): AppConfig {
       mixedPort: 7897,
       proxyMode: 'rule',
       subscriptionUrl: '',
+      subscriptions: [],
       systemProxyEnabled: false,
       tunEnabled: false,
       leakGuard: {

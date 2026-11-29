@@ -1,5 +1,6 @@
 use crate::core::contracts::{IntranetProfile, ProxyMode};
 use crate::core::leak_guard::LeakGuardConfig;
+use crate::core::subscription_store::SubscriptionProfile;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -16,6 +17,8 @@ pub struct InternetSettings {
     pub mixed_port: u16,
     pub proxy_mode: ProxyMode,
     pub subscription_url: String,
+    #[serde(default)]
+    pub subscriptions: Vec<SubscriptionProfile>,
     pub system_proxy_enabled: bool,
     pub tun_enabled: bool,
     #[serde(default)]
@@ -31,6 +34,7 @@ impl Default for InternetSettings {
             mixed_port: 7897,
             proxy_mode: ProxyMode::Rule,
             subscription_url: String::new(),
+            subscriptions: Vec::new(),
             system_proxy_enabled: false,
             tun_enabled: false,
             selected_nodes: HashMap::new(),
@@ -107,6 +111,9 @@ impl ConfigStore {
         let mut internet = config.internet.clone();
         if !include_subscription_url {
             internet.subscription_url.clear();
+            for sub in &mut internet.subscriptions {
+                sub.url.clear();
+            }
         }
         let bundle = ExportedConfig {
             schema_version: CONFIG_SCHEMA_VERSION,
@@ -159,6 +166,11 @@ impl ConfigStore {
                     && next.internet.subscription_url.is_empty()
                 {
                     next.internet.subscription_url = bundle.internet.subscription_url;
+                }
+                for incoming_sub in bundle.internet.subscriptions {
+                    if !next.internet.subscriptions.iter().any(|s| s.id == incoming_sub.id) {
+                        next.internet.subscriptions.push(incoming_sub);
+                    }
                 }
                 next.internet.mixed_port = bundle.internet.mixed_port;
                 next.internet.proxy_mode = bundle.internet.proxy_mode;

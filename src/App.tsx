@@ -244,7 +244,7 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
                 <span className="node-name">
                   {selectedNode
                     ? selectedNode.name
-                    : config.internet.subscriptionUrl
+                    : config.internet.subscriptionUrl || config.internet.subscriptions.length > 0
                       ? '正在加载外网节点…'
                       : '前往设置添加外网订阅'}
                 </span>

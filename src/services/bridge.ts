@@ -1,6 +1,7 @@
 import {
   AppConfig,
   CONFIG_SCHEMA_VERSION,
+  ConnectionsSnapshot,
   createFreshConfig,
   ExitCheckDecision,
   ImportStrategy,
@@ -288,6 +289,119 @@ export const bridge = {
       return callBackend<[number, InternetSnapshot]>('update_subscription_yaml', { rawYaml });
     }
     return [fallbackSnapshot.groups[0]?.nodes.length ?? 0, structuredClone(fallbackSnapshot)];
+  },
+
+  async addSubscription(
+    name: string,
+    url: string,
+    updateIntervalHours: number,
+  ): Promise<[AppConfig, number]> {
+    if (isTauriRuntime()) {
+      return callBackend<[AppConfig, number]>('add_subscription', {
+        name,
+        url,
+        updateIntervalHours,
+      });
+    }
+    fallbackConfig.internet.subscriptions.push({
+      id: `sub-${Date.now()}`,
+      name: name || '新订阅',
+      url,
+      kind: 'remote',
+      enabled: true,
+      updateIntervalHours,
+      lastUpdatedUnix: Math.floor(Date.now() / 1000),
+      nodeCount: 3,
+    });
+    return [structuredClone(fallbackConfig), 3];
+  },
+
+  async importLocalSubscription(name: string, rawYaml: string): Promise<[AppConfig, number]> {
+    if (isTauriRuntime()) {
+      return callBackend<[AppConfig, number]>('import_local_subscription', { name, rawYaml });
+    }
+    fallbackConfig.internet.subscriptions.push({
+      id: `local-${Date.now()}`,
+      name: name || '本地配置',
+      url: '',
+      kind: 'local',
+      enabled: true,
+      updateIntervalHours: 0,
+      lastUpdatedUnix: Math.floor(Date.now() / 1000),
+      nodeCount: 3,
+    });
+    return [structuredClone(fallbackConfig), 3];
+  },
+
+  async refreshSubscription(id: string): Promise<[AppConfig, number]> {
+    if (isTauriRuntime()) {
+      return callBackend<[AppConfig, number]>('refresh_subscription', { id });
+    }
+    const sub = fallbackConfig.internet.subscriptions.find((s) => s.id === id);
+    if (sub) sub.lastUpdatedUnix = Math.floor(Date.now() / 1000);
+    return [structuredClone(fallbackConfig), sub?.nodeCount ?? 3];
+  },
+
+  async refreshAllSubscriptions(): Promise<[AppConfig, number]> {
+    if (isTauriRuntime()) {
+      return callBackend<[AppConfig, number]>('refresh_all_subscriptions');
+    }
+    return [structuredClone(fallbackConfig), fallbackConfig.internet.subscriptions.length];
+  },
+
+  async toggleSubscription(id: string, enabled: boolean): Promise<AppConfig> {
+    if (isTauriRuntime()) {
+      return callBackend<AppConfig>('toggle_subscription', { id, enabled });
+    }
+    const sub = fallbackConfig.internet.subscriptions.find((s) => s.id === id);
+    if (sub) sub.enabled = enabled;
+    return structuredClone(fallbackConfig);
+  },
+
+  async updateSubscriptionSchedule(id: string, updateIntervalHours: number): Promise<AppConfig> {
+    if (isTauriRuntime()) {
+      return callBackend<AppConfig>('update_subscription_schedule', { id, updateIntervalHours });
+    }
+    const sub = fallbackConfig.internet.subscriptions.find((s) => s.id === id);
+    if (sub) sub.updateIntervalHours = updateIntervalHours;
+    return structuredClone(fallbackConfig);
+  },
+
+  async deleteSubscription(id: string): Promise<AppConfig> {
+    if (isTauriRuntime()) {
+      return callBackend<AppConfig>('delete_subscription', { id });
+    }
+    fallbackConfig.internet.subscriptions = fallbackConfig.internet.subscriptions.filter(
+      (s) => s.id !== id,
+    );
+    return structuredClone(fallbackConfig);
+  },
+
+  async getConnections(): Promise<ConnectionsSnapshot> {
+    if (isTauriRuntime()) {
+      return callBackend<ConnectionsSnapshot>('get_connections');
+    }
+    return {
+      downloadTotal: 14_820_000,
+      uploadTotal: 2_310_000,
+      connections: [
+        {
+          id: 'demo-1',
+          host: 'github.com:443',
+          network: 'TCP',
+          rule: 'DOMAIN-SUFFIX(github.com)',
+          chain: 'Proxy → Demo-HK-01',
+          upload: 12_400,
+          download: 248_900,
+        },
+      ],
+    };
+  },
+
+  async closeAllConnections(): Promise<void> {
+    if (isTauriRuntime()) {
+      await callBackend<void>('close_all_connections');
+    }
   },
 
   async setProxyMode(mode: ProxyMode): Promise<void> {

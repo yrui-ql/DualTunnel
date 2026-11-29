@@ -5,7 +5,28 @@ use crate::core::contracts::{
 use crate::core::leak_guard::LeakGuardConfig;
 use crate::core::system_proxy::SystemProxyManager;
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveConnectionItem {
+    pub id: String,
+    pub host: String,
+    pub network: String,
+    pub rule: String,
+    pub chain: String,
+    pub upload: u64,
+    pub download: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionsSnapshot {
+    pub download_total: u64,
+    pub upload_total: u64,
+    pub connections: Vec<ActiveConnectionItem>,
+}
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -379,6 +400,105 @@ impl MihomoInternetProvider {
             .timeout(Duration::from_secs(8))
             .call();
         self.refresh_from_controller()
+    }
+
+    pub fn get_connections(&self) -> Result<ConnectionsSnapshot, String> {
+        let Some((base, secret)) = self.base_url_and_secret() else {
+            return Ok(ConnectionsSnapshot::default());
+        };
+        let resp: JsonValue = Self::local_agent()
+            .get(&format!("{base}/connections"))
+            .set("Authorization", &format!("Bearer {secret}"))
+            .timeout(Duration::from_secs(3))
+            .call()
+            .map_err(|e| format!("查询连接列表失败: {e}"))?
+            .into_json()
+            .map_err(|e| format!("解析连接列表失败: {e}"))?;
+
+        let download_total = resp
+            .get("downloadTotal")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let upload_total = resp
+            .get("uploadTotal")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+
+        let mut items = Vec::new();
+        if let Some(arr) = resp.get("connections").and_then(|v| v.as_array()) {
+            for c in arr.iter().take(120) {
+                let id = c.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let meta = c.get("metadata");
+                let host_raw = meta
+                    .and_then(|m| m.get("host"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| meta.and_then(|m| m.get("destinationIP")).and_then(|v| v.as_str()))
+                    .unwrap_or("-");
+                let port = meta
+                    .and_then(|m| m.get("destinationPort"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let host = if port.is_empty() {
+                    host_raw.to_string()
+                } else {
+                    format!("{host_raw}:{port}")
+                };
+                let network = meta
+                    .and_then(|m| m.get("network"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("tcp")
+                    .to_ascii_uppercase();
+                let rule_type = c.get("rule").and_then(|v| v.as_str()).unwrap_or("");
+                let rule_payload = c.get("rulePayload").and_then(|v| v.as_str()).unwrap_or("");
+                let rule = if rule_payload.is_empty() {
+                    rule_type.to_string()
+                } else {
+                    format!("{rule_type}({rule_payload})")
+                };
+                let chain = c
+                    .get("chains")
+                    .and_then(|v| v.as_array())
+                    .map(|ch| {
+                        ch.iter()
+                            .rev()
+                            .filter_map(|x| x.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" → ")
+                    })
+                    .unwrap_or_default();
+                let upload = c.get("upload").and_then(|v| v.as_u64()).unwrap_or(0);
+                let download = c.get("download").and_then(|v| v.as_u64()).unwrap_or(0);
+                items.push(ActiveConnectionItem {
+                    id,
+                    host,
+                    network,
+                    rule,
+                    chain,
+                    upload,
+                    download,
+                });
+            }
+        }
+
+        Ok(ConnectionsSnapshot {
+            download_total,
+            upload_total,
+            connections: items,
+        })
+    }
+
+    pub fn close_all_connections(&self) -> Result<(), String> {
+        let Some((base, secret)) = self.base_url_and_secret() else {
+            return Ok(());
+        };
+        Self::local_agent()
+            .delete(&format!("{base}/connections"))
+            .set("Authorization", &format!("Bearer {secret}"))
+            .timeout(Duration::from_secs(3))
+            .call()
+            .map_err(|e| format!("断开连接失败: {e}"))?;
+        Ok(())
     }
 
     fn stop_child_only(&self) {
