@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { LogsWindow } from './components/LogsWindow';
 import { SettingsWindow } from './components/SettingsWindow';
 import { WindowTitlebar } from './components/WindowTitlebar';
 import { bridge } from './services/bridge';
 import {
+  ActiveRuleItem,
   AppConfig,
   createFreshConfig,
   InternetSnapshot,
@@ -12,7 +13,15 @@ import {
   TunnelState,
 } from './types/contracts';
 
-type PopTab = 'overview' | 'nodes';
+type PopTab = 'overview' | 'nodes' | 'rules';
+
+const RULE_TYPE_LABELS: Record<string, string> = {
+  'DOMAIN-SUFFIX': '域名后缀',
+  'DOMAIN-KEYWORD': '关键词',
+  DOMAIN: '完整域名',
+  'IP-CIDR': 'IP 段',
+  GEOIP: '地区 IP',
+};
 
 export function App() {
   const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
@@ -41,10 +50,17 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
     primaryGroupName: 'Proxy',
   });
   const [tunnelState, setTunnelState] = useState<TunnelState>({ kind: 'disconnected' });
-  const [autostart, setAutostart] = useState(false);
   const [selectedGroupName, setSelectedGroupName] = useState('');
   const [testingDelay, setTestingDelay] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Rules tab state
+  const [activeRules, setActiveRules] = useState<ActiveRuleItem[]>([]);
+  const [ruleSearch, setRuleSearch] = useState('');
+  const [newRuleType, setNewRuleType] = useState('DOMAIN-SUFFIX');
+  const [newRulePayload, setNewRulePayload] = useState('');
+  const [newRuleAction, setNewRuleAction] = useState('DIRECT');
+  const [ruleBusy, setRuleBusy] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -52,16 +68,22 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
   };
 
   const refreshAll = async () => {
-    const [cfg, snap, intraState, autoOn] = await Promise.all([
+    const [cfg, snap, intraState] = await Promise.all([
       bridge.getConfig(),
       bridge.getInternetSnapshot(),
       bridge.getIntranetState(),
-      bridge.getLoginAutostart(),
     ]);
     setConfig(cfg);
     setSnapshot(snap);
     setTunnelState(intraState);
-    setAutostart(autoOn);
+  };
+
+  const refreshRules = async () => {
+    try {
+      setActiveRules(await bridge.getActiveRules());
+    } catch {
+      // ignore if engine is still booting
+    }
   };
 
   useEffect(() => {
@@ -146,6 +168,88 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
         ? 'failed-intra'
         : '';
 
+  const customRules = config.internet.customRules ?? [];
+  const chinaDirectGuard = config.internet.chinaDirectGuard ?? true;
+
+  const filteredActiveRules = useMemo(() => {
+    const q = ruleSearch.trim().toLowerCase();
+    const list = q
+      ? activeRules.filter(
+          (r) =>
+            r.payload.toLowerCase().includes(q) ||
+            r.ruleType.toLowerCase().includes(q) ||
+            r.proxy.toLowerCase().includes(q),
+        )
+      : activeRules;
+    return list.slice(0, 140);
+  }, [activeRules, ruleSearch]);
+
+  const ruleActionClass = (proxy: string) => {
+    const p = proxy.toUpperCase();
+    if (p === 'DIRECT') return 'direct';
+    if (p === 'REJECT' || p === 'REJECT-DROP') return 'reject';
+    return 'proxy';
+  };
+
+  const ruleActionText = (proxy: string) => {
+    const p = proxy.toUpperCase();
+    if (p === 'DIRECT') return '直连';
+    if (p === 'REJECT' || p === 'REJECT-DROP') return '拦截';
+    if (p === 'PROXY') return '代理';
+    return proxy;
+  };
+
+  const handleAddRule = async () => {
+    const payload = newRulePayload.trim();
+    if (!payload) {
+      showToast('请输入域名、关键词或 IP 段');
+      return;
+    }
+    setRuleBusy(true);
+    try {
+      const next = await bridge.addCustomRule(newRuleType, payload, newRuleAction);
+      setConfig(next);
+      setNewRulePayload('');
+      await refreshRules();
+      showToast('自定义规则已生效');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRuleBusy(false);
+    }
+  };
+
+  const titlebarQuickActions = (
+    <>
+      <button
+        type="button"
+        className="win-ctrl-btn"
+        title="日志与实时连接"
+        aria-label="日志与实时连接"
+        onClick={() => void bridge.openLogsWindow()}
+      >
+        <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }}>
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="16" y1="13" x2="8" y2="13" />
+          <line x1="16" y1="17" x2="8" y2="17" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="win-ctrl-btn"
+        title="设置"
+        aria-label="设置"
+        onClick={() => void bridge.openSettingsWindow()}
+      >
+        <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ pointerEvents: 'none' }}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
+    </>
+  );
+
   return (
     <div className="popover-shell">
       {toast && (
@@ -160,11 +264,12 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
         onMinimize={() => void bridge.minimizeWindow()}
         onClose={() => void bridge.hideWindow()}
         closeTooltip="隐藏到托盘（保持后台运行）"
+        extraActions={titlebarQuickActions}
       />
 
-      {/* Full-Width 50% : 50% Symmetrical Top Tabs */}
+      {/* Full-Width 1:1:1 Symmetrical Top Tabs */}
       <div className="pop-top-tabs">
-        <div className="segmented full-grid-2" role="tablist">
+        <div className="segmented full-grid-3" role="tablist">
           <button
             type="button"
             role="tab"
@@ -185,6 +290,18 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
             }}
           >
             节点
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'rules'}
+            className={`seg-btn ${tab === 'rules' ? 'active' : ''}`}
+            onClick={async () => {
+              setTab('rules');
+              await refreshRules();
+            }}
+          >
+            规则
           </button>
         </div>
       </div>
@@ -433,62 +550,162 @@ function ControlCenterPopover({ isMac }: { isMac: boolean }) {
             </div>
           </div>
         )}
-      </div>
+        {/* TAB 3: RULES */}
+        {tab === 'rules' && (
+          <div className="card rules-card">
+            <div className="rule-guard-row">
+              <div className="rule-guard-meta">
+                <span className="rule-guard-title">国内站点直连兜底</span>
+                <span className="rule-guard-sub">保障抖音、微信等国内应用不绕行</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="开启或关闭国内站点直连兜底"
+                aria-checked={chinaDirectGuard}
+                className={`toggle ${chinaDirectGuard ? 'on' : ''}`}
+                disabled={ruleBusy}
+                onClick={async () => {
+                  setRuleBusy(true);
+                  try {
+                    const next = await bridge.setChinaDirectGuard(!chinaDirectGuard);
+                    setConfig(next);
+                    await refreshRules();
+                    showToast(!chinaDirectGuard ? '已开启国内直连兜底' : '已关闭国内直连兜底');
+                  } finally {
+                    setRuleBusy(false);
+                  }
+                }}
+              />
+            </div>
 
-      {/* Symmetrical 14px-Aligned 4-Pill Utility Dock (No Ugly Table Grid Lines) */}
-      <div className="pop-footer-dock">
-        <button
-          type="button"
-          className="dock-pill-btn"
-          onClick={() => void bridge.openSettingsWindow()}
-        >
-          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-          <span>设置</span>
-        </button>
-        <button
-          type="button"
-          className="dock-pill-btn"
-          onClick={() => void bridge.openLogsWindow()}
-        >
-          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-            <polyline points="14 2 14 8 20 8" />
-            <line x1="16" y1="13" x2="8" y2="13" />
-            <line x1="16" y1="17" x2="8" y2="17" />
-          </svg>
-          <span>日志</span>
-        </button>
-        <button
-          type="button"
-          className={`dock-pill-btn ${autostart ? 'active-launch' : ''}`}
-          onClick={async () => {
-            const next = !autostart;
-            await bridge.setLoginAutostart(next);
-            setAutostart(next);
-            showToast(next ? '已开启开机自启' : '已关闭开机自启');
-          }}
-        >
-          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-            <line x1="12" y1="2" x2="12" y2="12" />
-          </svg>
-          <span>自启</span>
-        </button>
-        <button
-          type="button"
-          className="dock-pill-btn danger-hover"
-          onClick={() => void bridge.quitApp()}
-        >
-          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-            <polyline points="16 17 21 12 16 7" />
-            <line x1="21" y1="12" x2="9" y2="12" />
-          </svg>
-          <span>退出</span>
-        </button>
+            <div className="hairline" />
+
+            <div className="rule-add-form">
+              <select
+                className="form-select rule-type-select"
+                value={newRuleType}
+                onChange={(e) => setNewRuleType(e.target.value)}
+                aria-label="规则类型"
+              >
+                <option value="DOMAIN-SUFFIX">域名后缀</option>
+                <option value="DOMAIN-KEYWORD">关键词</option>
+                <option value="DOMAIN">完整域名</option>
+                <option value="IP-CIDR">IP 段</option>
+              </select>
+              <input
+                type="text"
+                className="form-input rule-payload-input"
+                placeholder="如 douyin.com"
+                value={newRulePayload}
+                onChange={(e) => setNewRulePayload(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleAddRule();
+                }}
+              />
+              <select
+                className="form-select rule-action-select"
+                value={newRuleAction}
+                onChange={(e) => setNewRuleAction(e.target.value)}
+                aria-label="匹配动作"
+              >
+                <option value="DIRECT">直连</option>
+                <option value="PROXY">代理</option>
+                <option value="REJECT">拦截</option>
+              </select>
+              <button
+                type="button"
+                className="btn-primary rule-add-btn"
+                disabled={ruleBusy}
+                onClick={() => void handleAddRule()}
+              >
+                添加
+              </button>
+            </div>
+
+            {customRules.length > 0 && (
+              <div className="custom-rules-block">
+                <div className="rule-section-label">自定义优先规则（{customRules.length}）</div>
+                {customRules.map((r) => (
+                  <div key={r.id} className={`rule-row custom ${!r.enabled ? 'muted' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={r.enabled}
+                      disabled={ruleBusy}
+                      aria-label={`启用规则 ${r.payload}`}
+                      onChange={async () => {
+                        setRuleBusy(true);
+                        try {
+                          const next = await bridge.toggleCustomRule(r.id, !r.enabled);
+                          setConfig(next);
+                          await refreshRules();
+                        } finally {
+                          setRuleBusy(false);
+                        }
+                      }}
+                    />
+                    <span className="rule-type-tag">{RULE_TYPE_LABELS[r.ruleType] ?? r.ruleType}</span>
+                    <span className="rule-payload">{r.payload}</span>
+                    <span className={`rule-pill ${ruleActionClass(r.action)}`}>
+                      {ruleActionText(r.action)}
+                    </span>
+                    <button
+                      type="button"
+                      className="rule-del-btn"
+                      title="删除规则"
+                      aria-label="删除规则"
+                      disabled={ruleBusy}
+                      onClick={async () => {
+                        setRuleBusy(true);
+                        try {
+                          const next = await bridge.deleteCustomRule(r.id);
+                          setConfig(next);
+                          await refreshRules();
+                          showToast('已删除自定义规则');
+                        } finally {
+                          setRuleBusy(false);
+                        }
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rule-search-row">
+              <input
+                type="text"
+                className="form-input rule-search-input"
+                placeholder={`搜索当前生效规则（共 ${activeRules.length} 条）…`}
+                value={ruleSearch}
+                onChange={(e) => setRuleSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="rule-list">
+              {filteredActiveRules.length === 0 ? (
+                <div className="rule-empty">
+                  {activeRules.length === 0 ? '暂无生效规则，请先添加订阅' : '未找到匹配的规则'}
+                </div>
+              ) : (
+                filteredActiveRules.map((r, idx) => (
+                  <div key={`${r.ruleType}-${r.payload}-${idx}`} className="rule-row">
+                    <span className="rule-type-tag">{RULE_TYPE_LABELS[r.ruleType] ?? r.ruleType}</span>
+                    <span className="rule-payload" title={r.payload || '默认兜底'}>
+                      {r.payload || '其余全部流量'}
+                    </span>
+                    {r.isCustom && <span className="rule-custom-chip">自定义</span>}
+                    <span className={`rule-pill ${ruleActionClass(r.proxy)}`}>
+                      {ruleActionText(r.proxy)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

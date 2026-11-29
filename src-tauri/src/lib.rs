@@ -3,7 +3,7 @@ pub mod extensions;
 pub mod providers;
 
 use crate::core::autostart::{is_autostart_enabled, set_autostart};
-use crate::core::config_store::{AppConfig, ConfigStore, ImportStrategy};
+use crate::core::config_store::{AppConfig, ConfigStore, CustomRule, ImportStrategy};
 use crate::core::contracts::{
     CoexistenceHints, InternetProvider, InternetSnapshot, IntranetProviderDescriptor, NetworkEnv,
     PasswordRetention, ProxyMode, TunnelState,
@@ -22,7 +22,7 @@ use crate::core::subscription_store::{
     SubscriptionProfile,
 };
 use crate::core::system_proxy::SystemProxyManager;
-use crate::providers::mihomo_internet::{ConnectionsSnapshot, MihomoInternetProvider};
+use crate::providers::mihomo_internet::{ActiveRuleItem, ConnectionsSnapshot, MihomoInternetProvider};
 use chrono::Utc;
 use directories::ProjectDirs;
 use std::path::PathBuf;
@@ -100,18 +100,23 @@ async fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<()
     }
 
     let port_changed = prev.internet.mixed_port != config.internet.mixed_port;
-    let guard_changed = prev.internet.leak_guard != config.internet.leak_guard;
+    let guard_changed = prev.internet.leak_guard != config.internet.leak_guard
+        || prev.internet.custom_rules != config.internet.custom_rules
+        || prev.internet.china_direct_guard != config.internet.china_direct_guard;
     if port_changed || guard_changed {
         state.mihomo.set_mixed_port(config.internet.mixed_port);
         let sub_path = state.data_dir.join("mihomo").join("subscription.yaml");
         if sub_path.exists() {
-            let _ = state.mihomo.start_with_guard(
+            let _ = state.mihomo.start_with_options(
                 &sub_path.to_string_lossy(),
                 &CoexistenceHints::default(),
                 &config.internet.leak_guard,
+                &config.internet.custom_rules,
+                config.internet.china_direct_guard,
             );
+            state.mihomo.restore_selected_nodes(&config.internet.selected_nodes);
             let _ = state.mihomo.set_mode(config.internet.proxy_mode);
-            if state.mihomo.snapshot().system_proxy_enabled || config.internet.system_proxy_enabled {
+            if state.mihomo.snapshot().system_proxy_enabled {
                 let _ = state.mihomo.set_system_proxy(true);
             }
         }
@@ -398,10 +403,12 @@ async fn set_system_proxy(state: State<'_, AppState>, enabled: bool) -> Result<(
             .map(|g| g.clone())
             .unwrap_or_else(|_| AppConfig::fresh());
         state.mihomo.set_mixed_port(cfg.internet.mixed_port);
-        state.mihomo.start_with_guard(
+        state.mihomo.start_with_options(
             &sub_path.to_string_lossy(),
             &CoexistenceHints::default(),
             &cfg.internet.leak_guard,
+            &cfg.internet.custom_rules,
+            cfg.internet.china_direct_guard,
         )?;
         state.mihomo.restore_selected_nodes(&cfg.internet.selected_nodes);
         let _ = state.mihomo.set_mode(cfg.internet.proxy_mode);
@@ -611,14 +618,16 @@ fn recompile_and_reload_engine(
     let total_nodes = compile_enabled_subscriptions(&mihomo_dir, &cfg.internet.subscriptions)?;
     mihomo.set_mixed_port(cfg.internet.mixed_port);
     let sub_path = mihomo_dir.join("subscription.yaml");
-    mihomo.start_with_guard(
+    mihomo.start_with_options(
         &sub_path.to_string_lossy(),
         &CoexistenceHints::default(),
         &cfg.internet.leak_guard,
+        &cfg.internet.custom_rules,
+        cfg.internet.china_direct_guard,
     )?;
     mihomo.restore_selected_nodes(&cfg.internet.selected_nodes);
     let _ = mihomo.set_mode(cfg.internet.proxy_mode);
-    if cfg.internet.system_proxy_enabled || mihomo.snapshot().system_proxy_enabled {
+    if mihomo.snapshot().system_proxy_enabled {
         let _ = mihomo.set_system_proxy(true);
     }
     logs.push(
@@ -920,6 +929,139 @@ async fn close_all_connections(state: State<'_, AppState>) -> Result<(), String>
     Ok(())
 }
 
+fn reload_engine_for_rules(state: &State<'_, AppState>, cfg: &AppConfig) {
+    let sub_path = state.data_dir.join("mihomo").join("subscription.yaml");
+    if sub_path.exists() {
+        let _ = state.mihomo.start_with_options(
+            &sub_path.to_string_lossy(),
+            &CoexistenceHints::default(),
+            &cfg.internet.leak_guard,
+            &cfg.internet.custom_rules,
+            cfg.internet.china_direct_guard,
+        );
+        state.mihomo.restore_selected_nodes(&cfg.internet.selected_nodes);
+        let _ = state.mihomo.set_mode(cfg.internet.proxy_mode);
+    }
+}
+
+#[tauri::command]
+async fn get_active_rules(state: State<'_, AppState>) -> Result<Vec<ActiveRuleItem>, String> {
+    let custom = state
+        .config
+        .read()
+        .map(|g| g.internet.custom_rules.clone())
+        .unwrap_or_default();
+    state.mihomo.get_rules(&custom)
+}
+
+#[tauri::command]
+async fn add_custom_rule(
+    state: State<'_, AppState>,
+    rule_type: String,
+    payload: String,
+    action: String,
+) -> Result<AppConfig, String> {
+    let rtype = rule_type.trim().to_ascii_uppercase();
+    let trimmed_payload = payload.trim().to_string();
+    let act = action.trim().to_ascii_uppercase();
+    if trimmed_payload.is_empty() {
+        return Err("规则匹配内容不能为空".to_string());
+    }
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    cfg.internet.custom_rules.insert(
+        0,
+        CustomRule {
+            id: format!("rule-{}", Utc::now().timestamp_millis()),
+            rule_type: rtype.clone(),
+            payload: trimmed_payload.clone(),
+            action: act.clone(),
+            enabled: true,
+        },
+    );
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+    reload_engine_for_rules(&state, &cfg);
+    state.logs.push(
+        LogCategory::Proxy,
+        format!("已添加自定义规则：{rtype},{trimmed_payload},{act}"),
+    );
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn toggle_custom_rule(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<AppConfig, String> {
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    if let Some(r) = cfg.internet.custom_rules.iter_mut().find(|r| r.id == id) {
+        r.enabled = enabled;
+    } else {
+        return Err("未找到该自定义规则".to_string());
+    }
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+    reload_engine_for_rules(&state, &cfg);
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn delete_custom_rule(state: State<'_, AppState>, id: String) -> Result<AppConfig, String> {
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    cfg.internet.custom_rules.retain(|r| r.id != id);
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+    reload_engine_for_rules(&state, &cfg);
+    state.logs.push(LogCategory::Proxy, "已删除自定义分流规则");
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn set_china_direct_guard(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<AppConfig, String> {
+    let mut cfg = state
+        .config
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| AppConfig::fresh());
+    cfg.internet.china_direct_guard = enabled;
+    state.config_store.save(&cfg)?;
+    if let Ok(mut guard) = state.config.write() {
+        *guard = cfg.clone();
+    }
+    reload_engine_for_rules(&state, &cfg);
+    state.logs.push(
+        LogCategory::Proxy,
+        if enabled {
+            "已开启国内常用站点直连兜底"
+        } else {
+            "已关闭国内常用站点直连兜底"
+        },
+    );
+    Ok(cfg)
+}
+
 #[tauri::command]
 fn get_login_autostart() -> bool {
     is_autostart_enabled()
@@ -1011,8 +1153,8 @@ fn build_main_window(app: &tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("DualTunnel")
-    .inner_size(396.0, 470.0)
-    .min_inner_size(376.0, 452.0)
+    .inner_size(396.0, 444.0)
+    .min_inner_size(376.0, 424.0)
     .resizable(true)
     .center()
     .visible(true);
@@ -1272,21 +1414,29 @@ pub fn run() {
             let sub_path = st.data_dir.join("mihomo").join("subscription.yaml");
             if init_cfg.internet.enabled && sub_path.exists() {
                 let mihomo_bg = st.mihomo.clone();
+                let sys_proxy_bg = st.system_proxy.clone();
                 let logs_bg = st.logs.clone();
                 let sub_str = sub_path.to_string_lossy().to_string();
                 std::thread::spawn(move || {
-                    match mihomo_bg.start_with_guard(
+                    match mihomo_bg.start_with_options(
                         &sub_str,
                         &CoexistenceHints::default(),
                         &init_cfg.internet.leak_guard,
+                        &init_cfg.internet.custom_rules,
+                        init_cfg.internet.china_direct_guard,
                     ) {
                         Ok(()) => {
                             mihomo_bg.restore_selected_nodes(&init_cfg.internet.selected_nodes);
                             let _ = mihomo_bg.set_mode(init_cfg.internet.proxy_mode);
-                            if init_cfg.internet.system_proxy_enabled
-                                || mihomo_bg.snapshot().system_proxy_enabled
-                            {
-                                let _ = mihomo_bg.set_system_proxy(true);
+                            if init_cfg.internet.system_proxy_enabled {
+                                if let Some(other) = sys_proxy_bg.is_another_proxy_active(init_cfg.internet.mixed_port) {
+                                    logs_bg.push(
+                                        LogCategory::Proxy,
+                                        format!("检测到系统代理正由其他客户端使用 ({other})，启动时不自动抢占"),
+                                    );
+                                } else {
+                                    let _ = mihomo_bg.set_system_proxy(true);
+                                }
                             }
                             let snap = mihomo_bg.snapshot();
                             let primary = snap.primary_group_name.clone();
@@ -1454,6 +1604,11 @@ pub fn run() {
             delete_subscription,
             get_connections,
             close_all_connections,
+            get_active_rules,
+            add_custom_rule,
+            toggle_custom_rule,
+            delete_custom_rule,
+            set_china_direct_guard,
             get_login_autostart,
             set_login_autostart,
             get_data_dir,

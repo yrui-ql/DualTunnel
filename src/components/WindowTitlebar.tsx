@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { isTauriRuntime } from '../services/bridge';
 
 interface WindowTitlebarProps {
@@ -6,6 +7,7 @@ interface WindowTitlebarProps {
   onMinimize: () => void;
   onClose: () => void;
   closeTooltip: string;
+  extraActions?: ReactNode;
 }
 
 export function WindowTitlebar({
@@ -14,6 +16,7 @@ export function WindowTitlebar({
   onMinimize,
   onClose,
   closeTooltip,
+  extraActions,
 }: WindowTitlebarProps) {
   if (isMac && isTauriRuntime()) {
     return (
@@ -22,7 +25,9 @@ export function WindowTitlebar({
         <span className="win-title-label" data-tauri-drag-region>
           {title}
         </span>
-        <span className="mac-native-spacer" data-tauri-drag-region />
+        <div className="mac-native-right">
+          {extraActions ? <div className="titlebar-actions">{extraActions}</div> : <span className="mac-native-spacer" data-tauri-drag-region />}
+        </div>
       </div>
     );
   }
@@ -69,7 +74,7 @@ export function WindowTitlebar({
         <span className="win-title-label" style={{ flex: 1, textAlign: 'center' }} data-tauri-drag-region>
           {title}
         </span>
-        <span style={{ width: 52 }} data-tauri-drag-region />
+        {extraActions ? <div className="titlebar-actions">{extraActions}</div> : <span style={{ width: 52 }} data-tauri-drag-region />}
       </div>
     );
   }
@@ -94,6 +99,12 @@ export function WindowTitlebar({
         </span>
       </div>
       <div className="win-controls">
+        {extraActions && (
+          <>
+            <div className="titlebar-actions">{extraActions}</div>
+            <span className="titlebar-divider" aria-hidden="true" />
+          </>
+        )}
         <button
           type="button"
           className="win-ctrl-btn"

@@ -9,6 +9,20 @@ use std::path::PathBuf;
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomRule {
+    pub id: String,
+    pub rule_type: String,
+    pub payload: String,
+    pub action: String,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InternetSettings {
@@ -24,6 +38,10 @@ pub struct InternetSettings {
     #[serde(default)]
     pub selected_nodes: HashMap<String, String>,
     #[serde(default)]
+    pub custom_rules: Vec<CustomRule>,
+    #[serde(default = "default_true")]
+    pub china_direct_guard: bool,
+    #[serde(default)]
     pub leak_guard: LeakGuardConfig,
 }
 
@@ -38,6 +56,8 @@ impl Default for InternetSettings {
             system_proxy_enabled: false,
             tun_enabled: false,
             selected_nodes: HashMap::new(),
+            custom_rules: Vec::new(),
+            china_direct_guard: true,
             leak_guard: LeakGuardConfig::default(),
         }
     }

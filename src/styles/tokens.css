@@ -182,6 +182,25 @@ html[data-os="macos"] .logs-shell {
   width: 72px;
   flex-shrink: 0;
 }
+.mac-native-right {
+  min-width: 72px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.titlebar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.titlebar-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--border-hairline);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
 
 .mac-lights { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .mac-dot {
@@ -220,7 +239,7 @@ html[data-os="macos"] .logs-shell {
 }
 
 .pop-body {
-  padding: 2px 14px 8px;
+  padding: 2px 14px 14px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -659,6 +678,176 @@ html[data-os="macos"] .logs-shell {
 }
 .btn-primary:hover { background: var(--accent-blue-hover); }
 .icon-sq-btn { width: 32px; height: 32px; border-radius: 7px; border: 1px solid var(--border-input); background: var(--surface-input); color: var(--text-primary); cursor: pointer; font-size: 15px; flex-shrink: 0; }
+
+/* Rules Tab */
+.rules-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rule-guard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rule-guard-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.rule-guard-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.rule-guard-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.rule-add-form {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) 62px 46px;
+  gap: 5px;
+  align-items: center;
+}
+.rule-type-select,
+.rule-action-select,
+.rule-payload-input,
+.rule-search-input {
+  height: 28px;
+  font-size: 11.5px;
+  padding: 0 7px;
+}
+.rule-add-btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.custom-rules-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface-control);
+  border: 1px solid var(--border-hairline);
+}
+.rule-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+.rule-search-row {
+  display: flex;
+  align-items: center;
+}
+.rule-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: none;
+}
+.rule-list::-webkit-scrollbar {
+  display: none;
+}
+.rule-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+.rule-row:hover {
+  background: var(--surface-control);
+}
+.rule-row.muted {
+  opacity: 0.5;
+}
+.rule-type-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-segment-track);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.rule-payload {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+.rule-custom-chip {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue);
+  flex-shrink: 0;
+}
+.rule-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  max-width: 78px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rule-pill.direct {
+  background: rgba(52, 199, 89, 0.14);
+  color: #30d158;
+}
+.rule-pill.proxy {
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue);
+}
+.rule-pill.reject {
+  background: rgba(255, 69, 58, 0.14);
+  color: #ff453a;
+}
+.rule-del-btn {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.rule-del-btn:hover {
+  background: rgba(255, 69, 58, 0.15);
+  color: #ff453a;
+}
+.rule-empty {
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 24px 0;
+}
 
 /* Logs Window */
 .log-toolbar { padding: 10px 16px; border-bottom: 1px solid var(--border-hairline); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0; }

@@ -1,4 +1,5 @@
 import {
+  ActiveRuleItem,
   AppConfig,
   CONFIG_SCHEMA_VERSION,
   ConnectionsSnapshot,
@@ -437,6 +438,97 @@ export const bridge = {
     }
     fallbackSnapshot.systemProxyEnabled = false;
     pushFallbackLog('proxy', '已手动重置系统代理');
+  },
+
+  async getActiveRules(): Promise<ActiveRuleItem[]> {
+    if (isTauriRuntime()) {
+      return callBackend<ActiveRuleItem[]>('get_active_rules');
+    }
+    const custom: ActiveRuleItem[] = (fallbackConfig.internet.customRules ?? [])
+      .filter((r) => r.enabled)
+      .map((r) => ({
+        ruleType: r.ruleType,
+        payload: r.payload,
+        proxy: r.action === 'PROXY' ? fallbackSnapshot.primaryGroupName || 'Proxy' : r.action,
+        isCustom: true,
+      }));
+    const demoBase: ActiveRuleItem[] = [
+      { ruleType: 'GEOIP', payload: 'LAN', proxy: 'DIRECT', isCustom: false },
+      { ruleType: 'DOMAIN-SUFFIX', payload: 'douyin.com', proxy: 'DIRECT', isCustom: false },
+      { ruleType: 'DOMAIN-SUFFIX', payload: 'weixin.qq.com', proxy: 'DIRECT', isCustom: false },
+      { ruleType: 'DOMAIN-SUFFIX', payload: 'github.com', proxy: 'Proxy', isCustom: false },
+      { ruleType: 'DOMAIN-SUFFIX', payload: 'google.com', proxy: 'Proxy', isCustom: false },
+      { ruleType: 'GEOIP', payload: 'CN', proxy: 'DIRECT', isCustom: false },
+      { ruleType: 'MATCH', payload: '', proxy: 'Proxy', isCustom: false },
+    ];
+    return [...custom, ...demoBase];
+  },
+
+  async addCustomRule(ruleType: string, payload: string, action: string): Promise<AppConfig> {
+    if (isTauriRuntime()) {
+      return callBackend<AppConfig>('add_custom_rule', { ruleType, payload, action });
+    }
+    const trimmed = payload.trim();
+    if (!trimmed) throw new Error('规则匹配内容不能为空');
+    const nextRule = {
+      id: `rule-${Date.now()}`,
+      ruleType: ruleType.trim().toUpperCase(),
+      payload: trimmed,
+      action: action.trim().toUpperCase(),
+      enabled: true,
+    };
+    fallbackConfig = {
+      ...fallbackConfig,
+      internet: {
+        ...fallbackConfig.internet,
+        customRules: [nextRule, ...(fallbackConfig.internet.customRules ?? [])],
+      },
+    };
+    return structuredClone(fallbackConfig);
+  },
+
+  async toggleCustomRule(id: string, enabled: boolean): Promise<AppConfig> {
+    if (isTauriRuntime()) {
+      return callBackend<AppConfig>('toggle_custom_rule', { id, enabled });
+    }
+    fallbackConfig = {
+      ...fallbackConfig,
+      internet: {
+        ...fallbackConfig.internet,
+        customRules: (fallbackConfig.internet.customRules ?? []).map((r) =>
+          r.id === id ? { ...r, enabled } : r,
+        ),
+      },
+    };
+    return structuredClone(fallbackConfig);
+  },
+
+  async deleteCustomRule(id: string): Promise<AppConfig> {
+    if (isTauriRuntime()) {
+      return callBackend<AppConfig>('delete_custom_rule', { id });
+    }
+    fallbackConfig = {
+      ...fallbackConfig,
+      internet: {
+        ...fallbackConfig.internet,
+        customRules: (fallbackConfig.internet.customRules ?? []).filter((r) => r.id !== id),
+      },
+    };
+    return structuredClone(fallbackConfig);
+  },
+
+  async setChinaDirectGuard(enabled: boolean): Promise<AppConfig> {
+    if (isTauriRuntime()) {
+      return callBackend<AppConfig>('set_china_direct_guard', { enabled });
+    }
+    fallbackConfig = {
+      ...fallbackConfig,
+      internet: {
+        ...fallbackConfig.internet,
+        chinaDirectGuard: enabled,
+      },
+    };
+    return structuredClone(fallbackConfig);
   },
 
   async getRuntimeLogs(): Promise<RuntimeLogEntry[]> {

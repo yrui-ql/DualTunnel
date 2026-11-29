@@ -80,6 +80,21 @@ export interface SubscriptionProfile {
   nodeCount: number;
 }
 
+export interface CustomRule {
+  id: string;
+  ruleType: string;
+  payload: string;
+  action: string;
+  enabled: boolean;
+}
+
+export interface ActiveRuleItem {
+  ruleType: string;
+  payload: string;
+  proxy: string;
+  isCustom: boolean;
+}
+
 export interface InternetSettings {
   enabled: boolean;
   mixedPort: number;
@@ -89,6 +104,8 @@ export interface InternetSettings {
   systemProxyEnabled: boolean;
   tunEnabled: boolean;
   selectedNodes?: Record<string, string>;
+  customRules?: CustomRule[];
+  chinaDirectGuard?: boolean;
   leakGuard: LeakGuardConfig;
 }
 
@@ -182,6 +199,8 @@ export function createFreshConfig(): AppConfig {
       subscriptions: [],
       systemProxyEnabled: false,
       tunEnabled: false,
+      customRules: [],
+      chinaDirectGuard: true,
       leakGuard: {
         mode: 'failClosed',
         blockIpv6Leak: true,

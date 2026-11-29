@@ -9,9 +9,14 @@ const WIN_PROXY_BYPASS: &str = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;
 struct ProxyRuntimeState {
     owned_by_app: bool,
     mixed_port: u16,
+    #[serde(default)]
+    prev_enabled: bool,
+    #[serde(default)]
+    prev_server: String,
 }
 
-/// Cross-platform system proxy manager with crash-recovery marker & live OS state readback.
+/// Cross-platform system proxy manager with crash-recovery marker, lossless previous-proxy
+/// restoration, and anti-hijack detection for coexisting proxy clients.
 pub struct SystemProxyManager {
     state_path: PathBuf,
 }
@@ -33,19 +38,49 @@ impl SystemProxyManager {
         Ok(false)
     }
 
+    /// Returns `Some(server)` if another proxy client (not pointing to `my_port`) currently owns OS proxy.
+    pub fn is_another_proxy_active(&self, my_port: u16) -> Option<String> {
+        let (enabled, server) = query_os_proxy_state();
+        if enabled && !server.is_empty() && !server.contains(&format!(":{my_port}")) {
+            Some(server)
+        } else {
+            None
+        }
+    }
+
     pub fn enable(&self, mixed_port: u16) -> Result<(), String> {
-        apply_os_proxy(true, mixed_port)?;
+        let existing = self.load_state();
+        let (prev_enabled, prev_server) = if existing.owned_by_app {
+            (existing.prev_enabled, existing.prev_server)
+        } else {
+            let (en, srv) = query_os_proxy_state();
+            if en && !srv.contains(&format!(":{mixed_port}")) {
+                (true, srv)
+            } else {
+                (false, String::new())
+            }
+        };
+        apply_os_proxy_server(true, &format!("127.0.0.1:{mixed_port}"))?;
         self.save_state(&ProxyRuntimeState {
             owned_by_app: true,
             mixed_port,
+            prev_enabled,
+            prev_server,
         })
     }
 
     pub fn disable(&self) -> Result<(), String> {
-        apply_os_proxy(false, 0)?;
+        let existing = self.load_state();
+        if existing.owned_by_app && existing.prev_enabled && !existing.prev_server.is_empty() {
+            apply_os_proxy_server(true, &existing.prev_server)?;
+        } else {
+            apply_os_proxy_server(false, "")?;
+        }
         self.save_state(&ProxyRuntimeState {
             owned_by_app: false,
             mixed_port: 0,
+            prev_enabled: false,
+            prev_server: String::new(),
         })
     }
 
@@ -57,7 +92,8 @@ impl SystemProxyManager {
 
     /// Reads the live OS proxy settings to confirm whether OS traffic currently points to `127.0.0.1:<port>`.
     pub fn is_os_proxy_pointing_to(&self, port: u16) -> bool {
-        query_os_proxy_pointing_to(port)
+        let (enabled, server) = query_os_proxy_state();
+        enabled && server.contains(&format!(":{port}"))
     }
 
     fn load_state(&self) -> ProxyRuntimeState {
@@ -74,7 +110,7 @@ impl SystemProxyManager {
 }
 
 #[cfg(target_os = "macos")]
-fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
+fn apply_os_proxy_server(enable: bool, server: &str) -> Result<(), String> {
     use std::process::Command;
 
     let out = Command::new("/usr/sbin/networksetup")
@@ -89,7 +125,7 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
         .filter(|s| !s.is_empty() && !s.starts_with('*') && !s.contains("Thunderbolt Bridge"))
         .collect();
 
-    let port_str = port.to_string();
+    let (host, port_str) = server.rsplit_once(':').unwrap_or(("127.0.0.1", "7897"));
     for svc in services {
         if enable {
             let _ = Command::new("/usr/sbin/networksetup")
@@ -105,13 +141,13 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
                 ])
                 .status();
             let _ = Command::new("/usr/sbin/networksetup")
-                .args(["-setwebproxy", svc, "127.0.0.1", &port_str])
+                .args(["-setwebproxy", svc, host, port_str])
                 .status();
             let _ = Command::new("/usr/sbin/networksetup")
-                .args(["-setsecurewebproxy", svc, "127.0.0.1", &port_str])
+                .args(["-setsecurewebproxy", svc, host, port_str])
                 .status();
             let _ = Command::new("/usr/sbin/networksetup")
-                .args(["-setsocksfirewallproxy", svc, "127.0.0.1", &port_str])
+                .args(["-setsocksfirewallproxy", svc, host, port_str])
                 .status();
         } else {
             let _ = Command::new("/usr/sbin/networksetup")
@@ -129,20 +165,34 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn query_os_proxy_pointing_to(port: u16) -> bool {
+fn query_os_proxy_state() -> (bool, String) {
     use std::process::Command;
     let Ok(out) = Command::new("/usr/sbin/networksetup")
         .args(["-getwebproxy", "Wi-Fi"])
         .output()
     else {
-        return false;
+        return (false, String::new());
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    text.contains("Enabled: Yes") && text.contains(&format!("Port: {port}"))
+    let enabled = text.contains("Enabled: Yes");
+    let mut host = String::new();
+    let mut port = String::new();
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("Server:") {
+            host = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("Port:") {
+            port = v.trim().to_string();
+        }
+    }
+    if enabled && !host.is_empty() && !port.is_empty() {
+        (true, format!("{host}:{port}"))
+    } else {
+        (false, String::new())
+    }
 }
 
 #[cfg(target_os = "windows")]
-fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
+fn apply_os_proxy_server(enable: bool, server: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     use windows_sys::Win32::Networking::WinInet::{
@@ -152,13 +202,12 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
 
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     if enable {
-        let server = format!("127.0.0.1:{port}");
         let _ = Command::new("reg")
             .args(["add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
         let _ = Command::new("reg")
-            .args(["add", key, "/v", "ProxyServer", "/t", "REG_SZ", "/d", &server, "/f"])
+            .args(["add", key, "/v", "ProxyServer", "/t", "REG_SZ", "/d", server, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
         let _ = Command::new("reg")
@@ -180,7 +229,7 @@ fn apply_os_proxy(enable: bool, port: u16) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-fn query_os_proxy_pointing_to(port: u16) -> bool {
+fn query_os_proxy_state() -> (bool, String) {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -191,24 +240,27 @@ fn query_os_proxy_pointing_to(port: u16) -> bool {
         .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
-        return false;
+        return (false, String::new());
     };
     let text = String::from_utf8_lossy(&out.stdout);
     let enabled = text
         .lines()
         .any(|l| l.contains("ProxyEnable") && (l.trim_end().ends_with("0x1") || l.trim_end().ends_with("1")));
-    let matches_port = text
+    let server = text
         .lines()
-        .any(|l| l.contains("ProxyServer") && l.contains(&format!(":{port}")));
-    enabled && matches_port
+        .find(|l| l.contains("ProxyServer") && l.contains("REG_SZ"))
+        .and_then(|l| l.split("REG_SZ").nth(1))
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    (enabled, server)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn apply_os_proxy(_enable: bool, _port: u16) -> Result<(), String> {
+fn apply_os_proxy_server(_enable: bool, _server: &str) -> Result<(), String> {
     Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn query_os_proxy_pointing_to(_port: u16) -> bool {
-    false
+fn query_os_proxy_state() -> (bool, String) {
+    (false, String::new())
 }

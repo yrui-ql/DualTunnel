@@ -1,4 +1,5 @@
-use crate::core::config_merger::merge_subscription_with_controller;
+use crate::core::config_merger::merge_subscription_full;
+use crate::core::config_store::CustomRule;
 use crate::core::contracts::{
     CoexistenceHints, InternetProvider, InternetSnapshot, ProxyGroup, ProxyMode, ProxyNode,
 };
@@ -7,6 +8,15 @@ use crate::core::system_proxy::SystemProxyManager;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveRuleItem {
+    pub rule_type: String,
+    pub payload: String,
+    pub proxy: String,
+    pub is_custom: bool,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -186,6 +196,17 @@ impl MihomoInternetProvider {
         hints: &CoexistenceHints,
         leak_guard: &LeakGuardConfig,
     ) -> Result<(), String> {
+        self.start_with_options(subscription_yaml_path, hints, leak_guard, &[], true)
+    }
+
+    pub fn start_with_options(
+        &self,
+        subscription_yaml_path: &str,
+        hints: &CoexistenceHints,
+        leak_guard: &LeakGuardConfig,
+        custom_rules: &[CustomRule],
+        china_direct_guard: bool,
+    ) -> Result<(), String> {
         self.stop_child_only();
 
         let Some(bin) = self.locate_binary() else {
@@ -221,7 +242,7 @@ impl MihomoInternetProvider {
         }
 
         let runtime_path = mihomo_dir.join("runtime.yaml");
-        merge_subscription_with_controller(
+        merge_subscription_full(
             Path::new(subscription_yaml_path),
             &runtime_path,
             hints,
@@ -230,6 +251,8 @@ impl MihomoInternetProvider {
             leak_guard,
             Some(&ctrl_addr),
             Some(&secret),
+            custom_rules,
+            china_direct_guard,
         )?;
 
         let mut cmd = Command::new(&bin);
@@ -499,6 +522,91 @@ impl MihomoInternetProvider {
             .call()
             .map_err(|e| format!("断开连接失败: {e}"))?;
         Ok(())
+    }
+
+    pub fn get_rules(&self, custom_rules: &[CustomRule]) -> Result<Vec<ActiveRuleItem>, String> {
+        let is_custom_match = |rtype: &str, payload: &str| -> bool {
+            custom_rules.iter().any(|c| {
+                c.enabled
+                    && c.rule_type.eq_ignore_ascii_case(rtype)
+                    && c.payload.trim().eq_ignore_ascii_case(payload.trim())
+            })
+        };
+
+        if let Some((base, secret)) = self.base_url_and_secret() {
+            if let Ok(resp) = Self::local_agent()
+                .get(&format!("{base}/rules"))
+                .set("Authorization", &format!("Bearer {secret}"))
+                .timeout(Duration::from_secs(3))
+                .call()
+            {
+                if let Ok(json) = resp.into_json::<JsonValue>() {
+                    if let Some(arr) = json.get("rules").and_then(|v| v.as_array()) {
+                        let items = arr
+                            .iter()
+                            .map(|r| {
+                                let rule_type = r
+                                    .get("type")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let payload = r
+                                    .get("payload")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let proxy = r
+                                    .get("proxy")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let is_custom = is_custom_match(&rule_type, &payload);
+                                ActiveRuleItem {
+                                    rule_type,
+                                    payload,
+                                    proxy,
+                                    is_custom,
+                                }
+                            })
+                            .collect();
+                        return Ok(items);
+                    }
+                }
+            }
+        }
+
+        // Fallback: parse `runtime.yaml` directly if controller is offline
+        let runtime_path = self.work_dir.join("mihomo").join("runtime.yaml");
+        let Ok(raw) = std::fs::read_to_string(&runtime_path) else {
+            return Ok(Vec::new());
+        };
+        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&raw) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        if let Some(seq) = doc.get("rules").and_then(|v| v.as_sequence()) {
+            for item in seq {
+                if let Some(line) = item.as_str() {
+                    let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+                    if parts.len() >= 2 {
+                        let rule_type = parts[0].to_string();
+                        let (payload, proxy) = if parts.len() == 2 {
+                            (String::new(), parts[1].to_string())
+                        } else {
+                            (parts[1].to_string(), parts[2].to_string())
+                        };
+                        let is_custom = is_custom_match(&rule_type, &payload);
+                        out.push(ActiveRuleItem {
+                            rule_type,
+                            payload,
+                            proxy,
+                            is_custom,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn stop_child_only(&self) {
